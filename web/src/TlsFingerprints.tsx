@@ -6,6 +6,7 @@
 // it belongs to. Each name is written once.
 import { useState } from "react";
 import { count, useApi, useNow, type PacketOnlyFingerprint, type TlsFingerprint } from "./api";
+import { Who, whoText } from "./DeviceName";
 import { clock } from "./time";
 
 // Handshakes are stored within seconds; a minute is enough for this list.
@@ -106,9 +107,9 @@ export function TlsFingerprints({ onUnauthorized }: { onUnauthorized: () => void
           Device{" "}
           <select value={device} onChange={(event) => setDevice(event.target.value)}>
             <option value="">All ({devices.length})</option>
-            {devices.map((name) => (
-              <option key={name} value={name}>
-                {name}
+            {devices.map((address) => (
+              <option key={address} value={address}>
+                {whoText(address, rows.find((row) => row.device === address)?.device_name)}
               </option>
             ))}
           </select>
@@ -135,12 +136,7 @@ export function TlsFingerprints({ onUnauthorized }: { onUnauthorized: () => void
                 return (
                   <tr key={key}>
                     <td>
-                      {row.device}
-                      {row.devices > 1 && (
-                        <div className="muted">
-                          also on {row.devices - 1} other device{row.devices > 2 ? "s" : ""}
-                        </div>
-                      )}
+                      <Who key={key} endpoint={row.device} who={row.device_name} />
                     </td>
                     <td className="mono">
                       <Breakable text={row.fingerprint} />

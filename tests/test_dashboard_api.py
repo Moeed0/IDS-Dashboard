@@ -617,3 +617,19 @@ def test_rules_are_ticked_as_false_positives_for_root_to_turn_off(db_path, tmp_p
     off = create_app(db_path=db_path, ids_sources={}, token=TOKEN, rule_intelligence=None, web_dist=None)
     assert json.loads(_get(off, "/rules-off")[2])["enabled"] is False
     assert _get(off, "/rules-off/apply", method="POST", changes=json.dumps(changes))[0] == 400
+
+
+def test_devices_are_named_from_the_dashboard(db_path, tmp_path):
+    from ids.schema import ensure_schema
+
+    conn = sqlite3.connect(db_path)
+    ensure_schema(conn)
+    conn.close()
+    app = _app(db_path)
+    assert json.loads(_get(app, "/devices")[2]) == {"devices": {}}
+    assert _get(app, "/devices/name", method="POST", address="192.168.50.165", name="Samsung phone")[0] == 200
+    assert json.loads(_get(app, "/devices")[2])["devices"]["192.168.50.165"]["name"] == "Samsung phone"
+    assert _get(app, "/devices/name", method="POST", address="nope", name="x")[0] == 400
+    assert _get(app, "/devices/name", address="192.168.50.165", name="x")[0] == 405
+    assert _get(app, "/devices/name", method="POST", address="192.168.50.165", name="")[0] == 200
+    assert json.loads(_get(app, "/devices")[2]) == {"devices": {}}

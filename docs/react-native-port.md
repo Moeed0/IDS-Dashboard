@@ -110,11 +110,12 @@ Until 5 November 2026 the rule counts and the engines' files were in
 | `GET /overview?step_minutes=&top_rules_length=` | `overview(db_path, ids_sources, alert_retention=…, step_minutes=…, top_rules_length=…)` | Overview screen data |
 | `GET /status` | `status(db_path, state_file)` | Whether the IDS stores alerts now, for the status panel |
 | `GET /live` | `live(db_path)` | The Overview's live chart: the last 15 minutes in 30-second steps |
-| `GET /alerts?<filters>&page=&page_size=` | `alerts(db_path, filters=AlertFilter(…), …, intel_db=…)` | One page of alerts, newest first; a Suricata alert on a TLS or QUIC connection has `names`, its program and the service of its site in a few words, each name once ("Chromium Browser · Youtube"; the site when its service is unknown); any other alert (either engine) on a TLS connection Snort's extractor recorded (`snort_tls`) has the service of that connection's site, for sure; any other to or from an address a TLS handshake went to has the service of the sites seen there, ending in "?" ("Instagram?"), and failing that the owner of its first public address ("Zenlayer network?") |
+| `GET /alerts?<filters>&page=&page_size=` | `alerts(db_path, filters=AlertFilter(…), …, intel_db=…)` | One page of alerts, newest first; a Suricata alert on a TLS or QUIC connection has `names`, its program and the service of its site in a few words, each name once ("Chromium Browser · Youtube"; the site when its service is unknown); any other alert (either engine) on a TLS connection Snort's extractor recorded (`snort_tls`) has the service of that connection's site, for sure; any other whose device looked up its server in DNS has the service of the name it looked up (`dns_answers`, `src/ids/dns_names.py`); any other to or from an address a TLS handshake went to has the service of the sites seen there ("Instagram"), and failing that the owner of its first public address ("Zenlayer network"). `names_source` says which: `"TLS"` (the connection's own handshake, Suricata's or Snort's), `"DNS"` or `"IP"` (by address: probable) |
 | `GET /alerts/values` | `filter_values(db_path)` | The protocols, classes, services and apps the filters offer |
 | `GET /alerts/{id}` | `alert_detail(db_path, id)` | One alert, whole, for the side panel |
+| `GET /rules?engine=&protocol=&severity=&state=on\|off&search=&page=&page_size=` | `rule_page(rule_list, off, …)` (`src/ids/rule_list.py`) | The Rules page: one page (`page_size` up to 1,000) of every rule this machine's engines load, by engine, GID and SID, each `{engine, gid, sid, rev, message, protocol, classtype, severity, builtin, on}` (`on`: not in the rules-off list); `search` matches the message, or a SID or GID:SID. With `total`, `pages`, `rules` (all of them), `off_count`, and `protocols` (`{name, count}`) and `severities` (`{severity, count}`) left by the other filters, for the filter lists. `{enabled: false}` without a rule index. Ticking uses `/rules-off/apply`, ticked meaning on |
 | `GET /rule-pairs` | `rule_pairs(db_path)` | The last hour's rules both engines fired on one packet, for the Alert Explorer |
-| `GET /tls-fingerprints` | `ids.tls_fingerprints.fingerprint_list(db_path, intel_db)` | Every device's TLS client fingerprints (JA4, or `ja3:<hash>`), the newest first: connections, first and last seen, sites (SNI), JA3s, JA3Ss, ALPNs, the app it was named with `scripts/tls_fingerprints.py --label`, and on how many devices; `known_app` (`{name, source, malware}`: the program the threat-intel database knows it as, null when it doesn't) and `services` (its sites under the service each belongs to, each service once, a site two services list under the one already there, the sites of no known service last with a null `name`), for the TLS Fingerprints page. The page has no column of its own for the program: its "Names and sites" column gives the program first (the given name, or else the known one with its source) when one is known, then each service with its sites; "also on N other devices" stands under the device |
+| `GET /tls-fingerprints` | `ids.tls_fingerprints.fingerprint_list(db_path, intel_db)` | Every device's TLS client fingerprints (JA4, or `ja3:<hash>`), the newest first: connections, first and last seen, sites (SNI), JA3s, JA3Ss, ALPNs, the app it was named with `scripts/tls_fingerprints.py --label`, and on how many devices; `known_app` (`{name, source, malware}`: the program the threat-intel database knows it as, null when it doesn't) and `services` (its sites under the service each belongs to, each service once, a site two services list under the one already there, the sites of no known service last with a null `name`), for the TLS Fingerprints page. The page has no column of its own for the program: its "Names and sites" column gives the program first (the given name, or else the known one with its source) when one is known, then each service with its sites. The device has its name beside it, when it has one |
 | `POST /tls-fingerprints/label?fingerprint=…&app=…&note=…` | `ids.tls_fingerprints.set_label` | Names the program a fingerprint is (an empty `app` takes the name away): `{"saved": true}`, or 400 with the reason |
 | `GET /export/selection?<filters>` | `selection(db_path, AlertFilter(…))` | What a download or send of the filtered alerts would hold |
 | `GET /export/selection/file?<filters>` | `selection_export(db_path, AlertFilter(…))` | The combined JSON file of the filtered alerts |
@@ -463,12 +464,20 @@ each one left out takes every alert:
   browser; the filters last while the page is open. Each row is one line,
   so that the
   two lists side by side line up: a message too long for its column ends in
-  "…" and shows whole on hover. The columns: time, packet, engine (a badge,
+  "…" and shows whole on hover. Each row's `src_name` and `dst_name`
+  (`{name, kind}`, when something names the address: `kind` "given" for a
+  lab device's name, "special" for a multicast or broadcast address's use,
+  "owner" for the network that owns an internet address) stand beside its
+  source and destination, a given name in bold; the alert panel and the TLS
+  Fingerprints page (`device_name`) show them too, with "name it" or
+  "rename" beside a lab address: `POST /devices/name?address=&name=&note=`
+  (an empty name takes it away), and `GET /devices` lists the names given.
+  The columns: time, packet, engine (a badge,
   "Sn" or "Su" in the engine's colour), both, rule, severity, protocol,
   source, destination, App / Traffic and message. App / Traffic is the
-  alert's `names` in a tag (an encrypted connection's program and service),
-  else its OpenAppID `app`, else "Unidentified" when its `service` is
-  tls, quic or ssl and "No TLS" otherwise. The table is 13px, a size below
+  alert's `names` in a tag (an encrypted connection's program and service)
+  with its `names_source` in brackets ("YouTube (DNS)"), else its OpenAppID
+  `app` with "(App ID)", else "Unidentified". The table is 13px, a size below
   the rest; a heading's right edge drags to resize its column (a longer
   value then ends in "…"), double-clicked for its own width again, and the
   widths are kept in that browser.
@@ -500,14 +509,17 @@ A row clicked (or Enter on it) opens a panel down the right side:
   malware}`: a name given in the lab first, then the threat-intel
   database's; null when neither knows it), and its site (SNI) with the
   service it belongs to (null when unknown). An alert with no TLS details
-  of its own, to or from an address a TLS handshake went to, has instead
-  the site most reached there, the services of all its sites, `server` and
-  `"by_address": true`; the panel marks that name "?" and says why it is
-  only probable. An alert whose addresses no handshake went to has, for
+  of its own has instead, when its device looked up its server in DNS,
+  the name looked up as its site, its service, `server` and `by_dns`
+  (`{client, time_ms}`: the device and its last lookup), which the panel
+  says; else, to or from an address a TLS handshake went to, the site
+  most reached there, the services of all its sites, `server` and
+  `"by_address": true`, which the panel says is only probable. `source`
+  is `"TLS"`, `"DNS"` or `"IP"`, shown in brackets after the name. An alert whose addresses no handshake went to has, for
   its first public address, `owner` (`{name, asn, country, description}`,
   the network that owns it, from iptoasn.com) with `server` and
   `"by_address": true`; the panel shows it as "Network", and the list's
-  tag as "<owner> network?". Each alert is checked against Snort's record
+  tag as "<owner> network (IP)". Each alert is checked against Snort's record
   of its TLS connection (`src/ids/snort_tls.py`): `seen_by` is
   `["suricata", "snort"]` when both engines named the same site (the
   panel adds "✓ both engines"), `["suricata"]` with `snort_site` and

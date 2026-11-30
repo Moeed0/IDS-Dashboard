@@ -97,3 +97,24 @@ def test_root_s_applier_reads_snort_s_reload_messages():
     assert applier.reload_outcome(started + "Reload ended. [signal]\n") == "reloaded"
     assert applier.reload_outcome(started + "== reload failed - bad config\n").startswith("error")
     assert applier.reload_outcome("Reload in progress [signal], attempting command: [signal]").startswith("error")
+
+
+def test_root_s_applier_applies_a_list_saved_while_it_ran(tmp_path, monkeypatch, capsys):
+    # The dashboard saves the list again while the first one is applied
+    # (systemd doesn't start the service again then): it is applied next.
+    applier = _applier()
+    path, status = tmp_path / "rules_off.json", tmp_path / "status" / "status.json"
+    set_rule(path, "snort", 112, 1, True, now_ms=1)
+    applied = []
+
+    def apply_list(listed):
+        applied.append(applier.rules_in(listed))
+        if len(applied) == 1:
+            set_rule(path, "snort", 112, 1, False, now_ms=2)
+        return {"applied_ms": len(applied), "engines": {"snort": "reloaded"}}
+
+    monkeypatch.setattr(applier, "apply_list", apply_list)
+    monkeypatch.setattr(applier.sys, "argv", ["ids-rules-off", str(path), str(status)])
+    assert applier.main() == 0
+    assert applied == [[("snort", 112, 1)], []]
+    assert json.loads(status.read_text())["applied_ms"] == 2

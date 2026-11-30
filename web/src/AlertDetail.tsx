@@ -1,10 +1,10 @@
 // One alert, whole, in a panel down the right side of the Alert Explorer:
 // what the list cuts short, the other alerts on its packet, its rule (why it
-// fired, its text and what is known about it) and the engines' own output
-// for the packet, as the combined JSON gives them, and each alert's record as
-// its engine wrote it (GET /alerts/{id}).
+// fired, its text and what is known about it) and the alert's record as its
+// own engine wrote it (GET /alerts/{id}).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SeverityCircles } from "./AlertExplorer";
+import { Who } from "./DeviceName";
 import { NAMES, ruleName, useApi, type AlertDetails, type AlertRow, type RawRecord } from "./api";
 import { stamp } from "./time";
 
@@ -40,53 +40,39 @@ export function ruleEntry(rules: AlertDetails["rules"], alert: AlertRow): Record
 const LOGS: Record<string, string> = {
   snort: "/var/log/snort/alert_json.txt",
   suricata: "/var/log/suricata/eve.json",
-  snort_tls: "/var/log/snort/extractor_tls.json",
 };
 
-/** The records, one engine's after another's, as indented JSON or as the one
- * line the engine wrote. */
-export function RawOutput({ records, current }: { records: RawRecord[]; current: number }) {
+/** The alert's record as its own engine wrote it, as indented JSON or as
+ * the one line the engine wrote. */
+export function RawOutput({ record }: { record: RawRecord }) {
   const [oneLine, setOneLine] = useState(false);
-  const [copied, setCopied] = useState<number | null>(null);
-  const text = (raw: RawRecord) =>
-    typeof raw.record === "string" ? raw.record : JSON.stringify(raw.record, null, oneLine ? undefined : 2);
-  const copy = (raw: RawRecord) => {
-    navigator.clipboard?.writeText(text(raw)).then(
-      () => setCopied(raw.id),
-      () => setCopied(null),
+  const [copied, setCopied] = useState(false);
+  const text =
+    typeof record.record === "string" ? record.record : JSON.stringify(record.record, null, oneLine ? undefined : 2);
+  const copy = () => {
+    navigator.clipboard?.writeText(text).then(
+      () => setCopied(true),
+      () => setCopied(false),
     );
   };
   return (
     <section>
       <div className="raw-head">
-        <h3>Raw output</h3>
+        <h3>Raw alert</h3>
         <label>
           <input type="checkbox" checked={oneLine} onChange={(event) => setOneLine(event.target.checked)} /> one line
         </label>
       </div>
-      <p className="muted">
-        Each alert on this packet as its engine wrote it, and Snort&apos;s record of the TLS connection it was on, every
-        field and value, with the keys in alphabetical order.
-      </p>
-      {records.map((raw) => (
-        <div key={raw.id} className="raw-record">
-          <h4>
-            {NAMES[raw.engine] ?? raw.engine}
-            {raw.source === "snort_tls"
-              ? " · the TLS connection"
-              : raw.id === current
-                ? " · this alert"
-                : raw.uid
-                  ? ` · ${raw.uid}`
-                  : ""}
-            <span className="muted"> · {LOGS[raw.source ?? raw.engine] ?? ""}</span>
-            <button type="button" className="link" onClick={() => copy(raw)}>
-              {copied === raw.id ? "copied" : "copy"}
-            </button>
-          </h4>
-          <pre className={oneLine ? "raw one-line" : "raw"}>{text(raw)}</pre>
-        </div>
-      ))}
+      <div className="raw-record">
+        <h4>
+          {NAMES[record.engine] ?? record.engine}
+          <span className="muted"> · {LOGS[record.engine] ?? ""}</span>
+          <button type="button" className="link" onClick={copy}>
+            {copied ? "copied" : "copy"}
+          </button>
+        </h4>
+        <pre className={oneLine ? "raw one-line" : "raw"}>{text}</pre>
+      </div>
     </section>
   );
 }
@@ -178,6 +164,9 @@ export function AlertDetail({
   // A TLS or QUIC connection's program and service, each name once: a
   // service named the same as the program shows only its site.
   const connection = data?.connection;
+  // Only this alert's own record, as its engine wrote it: not the other
+  // engine's alerts on the packet or Snort's record of the TLS connection.
+  const own = alert ? data.raw?.find((raw) => raw.id === alert.id && raw.engine === alert.engine && !raw.source) : undefined;
   const serviceShown =
     !!connection?.service && connection.service.toLowerCase() !== (connection.program?.name ?? "").toLowerCase();
 
@@ -226,12 +215,12 @@ export function AlertDetail({
               <Fact name={serviceShown ? "Service" : "Site"}>
                 {serviceShown ? (
                   <>
-                    {connection.service}
-                    {connection.by_address && "?"} <span className="muted">{connection.site}</span>
+                    {connection.service} <span className="muted">{connection.site}</span>
                   </>
                 ) : (
-                  `${connection.site}${connection.by_address ? "?" : ""}`
+                  connection.site
                 )}
+                {connection.source && <span className="muted"> ({connection.source})</span>}
                 {connection.seen_by && connection.seen_by.length > 1 && (
                   <span className="muted"> ✓ both engines</span>
                 )}
@@ -244,24 +233,30 @@ export function AlertDetail({
                     {connection.snort_site} for this connection
                   </div>
                 )}
+                {connection.by_dns && (
+                  <div className="muted">
+                    From DNS: {connection.by_dns.client} looked up {connection.site} and got {connection.server} (last
+                    at {stamp(connection.by_dns.time_ms)} PKT).
+                  </div>
+                )}
                 {connection.by_address && (
                   <div className="muted">
-                    Probably: no TLS details on this alert, but {connection.server} was reached as this site in a
-                    TLS handshake. One address can serve several sites.
+                    From the IP, probable: this alert&apos;s packets carry no site name, but {connection.server} was
+                    reached as {connection.site} in a TLS handshake. One address can serve several sites.
                   </div>
                 )}
               </Fact>
             )}
             {connection?.owner && !connection.site && (
               <Fact name="Network">
-                {connection.owner.name}?{" "}
+                {connection.owner.name} <span className="muted">(IP)</span>{" "}
                 <span className="muted">
                   AS{connection.owner.asn}
                   {connection.owner.country && ` · ${connection.owner.country}`} · {connection.owner.description}
                 </span>
                 <div className="muted">
-                  Probably: nothing in this traffic names it, so this is who owns {connection.server}, the network the
-                  server runs on, not necessarily the app.
+                  From the IP, probable: nothing in this traffic names it, so this is who owns {connection.server}, the
+                  network the server runs on, not necessarily the app.
                 </div>
               </Fact>
             )}
@@ -285,8 +280,16 @@ export function AlertDetail({
                 )}
               </Fact>
             )}
-            {alert.src && <Fact name="Source">{alert.src}</Fact>}
-            {alert.dst && <Fact name="Destination">{alert.dst}</Fact>}
+            {alert.src && (
+              <Fact name="Source">
+                <Who key={`src ${alert.id}`} endpoint={alert.src} who={alert.src_name} />
+              </Fact>
+            )}
+            {alert.dst && (
+              <Fact name="Destination">
+                <Who key={`dst ${alert.id}`} endpoint={alert.dst} who={alert.dst_name} />
+              </Fact>
+            )}
             <Fact name="Alert ID">{alert.uid}</Fact>
             <Fact name="Packet ID">
               {alert.packet}
@@ -340,14 +343,7 @@ export function AlertDetail({
               ),
           )}
 
-          {data.packets && (
-            <section>
-              <h3>The packet, as the combined JSON gives it</h3>
-              <Value value={data.packets[0]} />
-            </section>
-          )}
-
-          {data.raw && data.raw.length > 0 && <RawOutput records={data.raw} current={alert.id} />}
+          {own && <RawOutput key={own.id} record={own} />}
         </>
       )}
     </aside>

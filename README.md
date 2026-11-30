@@ -96,6 +96,26 @@ network interface (afpacket)
     the engine, which keeps capturing meanwhile. With
     `IDS_API_REQUIRE_TOKEN=false`, anyone who can reach the dashboard can
     tick.
+- **Rules:** every rule both engines load (about 123,000: Snort's and
+  Suricata's rule files, and Snort's 663 built-in rules, such as 116:414),
+  a page of 100 or 1,000 at a time, with filters for the engine, protocol,
+  severity, on or off, and a search by message, SID or GID:SID. Each rule
+  is ticked while it is on: untick it and Apply in the bar at the bottom
+  to turn it off, tick it again to turn it back on, the same way as the
+  top rules' FP boxes (`ids-rules-off`). Each rule's severity is the
+  engine's: its own priority, else its classtype's (Suricata's
+  classification.config, Snort's snort_defaults.lua). The list is made
+  from the rule index (`data/lab/rules/rule_list.db`, `src/ids/rule_list.py`)
+  whenever the index is newer, and keeps every rule on in the engines'
+  config; only the dashboard turns one off.
+- **Who each address is:** beside every address (the Alert Explorer, an
+  alert's panel, the TLS Fingerprints page) its name, when something says
+  who it is: a lab device's name given in the dashboard ("name it" or
+  "rename" beside a lab address; kept in the database, `device_names`),
+  what a multicast or broadcast address is for (mDNS, SSDP, IGMP), or the
+  network that owns an internet address, from iptoasn.com's list in the
+  threat-intel database (Google, Meta). Nothing is fetched from the
+  internet (`src/ids/device_names.py`).
 - **Alert Explorer:** every stored alert, grouped by packet (each alert has
   a 7-character UID from its minute and its number in that minute, and a
   packet is named by its first alert's), newest first, with filters for the
@@ -381,16 +401,21 @@ malware), never what it sends. With `sudo deploy/apply-suricata-settings.sh`
   program and service of a Suricata alert's TLS or QUIC connection the
   same way, in its App / Traffic column ("Facebook", "AdGuard") and in its
   alert panel; with no names there, the column has the app Snort's
-  OpenAppID named, or else "Unidentified" (an encrypted connection nothing
-  named) or "No TLS". An alert with no TLS details of its own (a lone reset, a
-  stream event, an IP rule) to or from an address a TLS handshake went to
-  gets the service of the sites seen there, marked as probable
-  ("Instagram?"): one address can serve several sites. The collector keeps
-  each server address's sites for this (`tls_servers`). An address no
-  handshake went to (a game's UDP servers, say) is named by the network
-  that owns it, from iptoasn.com's list in the threat-intel database
-  ("Tencent Building network?", "Zenlayer network?"): who runs the server,
-  not necessarily the app. A name given with `scripts/tls_fingerprints.py
+  OpenAppID named, or else "Unidentified". Each name says in brackets what
+  named it: "(TLS)" the connection's own handshake, "(DNS)" the name the
+  device looked up, "(IP)" the server's address (probable) or "(App ID)"
+  OpenAppID. An alert with no TLS details of its own (a lone reset, a
+  stream event, an IP rule) is named by the name its device looked up in
+  DNS for the server, when the IDS saw that lookup: the collector keeps
+  Suricata's DNS answers for this (`dns_answers`, `src/ids/dns_names.py`;
+  a device using encrypted DNS, such as Android's Private DNS, shows
+  none). Failing that, one to or from an address a TLS handshake went to
+  gets the service of the sites seen there ("Instagram (IP)"): one address
+  can serve several sites. The collector keeps each server address's sites
+  for this (`tls_servers`). An address no handshake went to (a game's UDP
+  servers, say) is named by the network that owns it, from iptoasn.com's
+  list in the threat-intel database ("Zenlayer network (IP)"): who runs
+  the server, not necessarily the app. A name given with `scripts/tls_fingerprints.py
   --label` comes first; the combined JSON gives that name with it;
 - Snort's extractor (`deploy/snort/snort.lua`) writes its own record of
   each TLS connection to `/var/log/snort/extractor_tls.json` (the
@@ -400,7 +425,7 @@ malware), never what it sends. With `sudo deploy/apply-suricata-settings.sh`
   site of says "✓ both engines" in its panel, a site Snort recorded
   differently is written under it in red, and an alert with no TLS details
   of its own (any Snort alert, a lone reset) on a connection Snort
-  recorded gets that connection's site for sure, without the "?". The
+  recorded gets that connection's site for sure, as "(TLS)". The
   panel gives each name once, with how the connection is encrypted and
   its certificate. Snort has no JA3 or JA4, and no QUIC inspector, so the
   programs and QUIC stay Suricata's;

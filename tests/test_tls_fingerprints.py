@@ -22,6 +22,7 @@ from ids.tls_fingerprints import (
     Intel,
     connection_names,
     names_by_address,
+    name_source,
     server_sites,
     short_name,
     fingerprint_list,
@@ -493,13 +494,15 @@ def test_an_alert_without_tls_details_is_named_by_its_servers_address(tmp_path):
         "2a03:2880:f12f:83:face:b00c:0:25de": ["www.youtube.com", "i.ytimg.com"],
     }
     names = {row["message"]: row.get("names") for row in alerts(path, engines=("suricata",), intel_db=intel_db)["rows"]}
-    # Instagram's sites only: named once, as probable.
-    assert names["SURICATA STREAM RST recv but no session"] == "Instagram?"
-    assert names["SURICATA STREAM Packet with invalid ack"] == "YouTube?"
+    # Instagram's sites only: named once, by the server's address.
+    assert names["SURICATA STREAM RST recv but no session"] == "Instagram"
+    assert names["SURICATA STREAM Packet with invalid ack"] == "YouTube"
+    sources = {row["message"]: row.get("names_source") for row in alerts(path, engines=("suricata",), intel_db=intel_db)["rows"]}
+    assert set(sources.values()) == {"IP"}
     reset_id = next(row["id"] for row in alerts(path, engines=("suricata",))["rows"] if row["sid"] == 2210041)
     assert alert_detail(path, reset_id, rule_intelligence=None, intel_db=intel_db)["connection"] == {
         "fingerprint": None, "program": None, "site": "test-gateway.instagram.com", "service": "Instagram",
-        "server": "93.184.216.34", "by_address": True,
+        "server": "93.184.216.34", "by_address": True, "source": "IP",
     }
     # A private address no handshake went to names nothing.
     assert names_by_address(["10.0.0.1"], sites, Intel(intel_db)) is None
@@ -522,9 +525,10 @@ def test_an_address_no_handshake_went_to_is_named_by_its_owner(tmp_path):
     names = names_by_address(["98.98.143.158", "192.168.50.165"], {}, intel)
     assert names["owner"]["name"] == "Zenlayer"
     assert (names["server"], names["site"], names["by_address"]) == ("98.98.143.158", None, True)
-    assert short_name(names) == "Zenlayer network?"
+    assert short_name(names) == "Zenlayer network"
+    assert name_source(names) == "IP"
     # A site seen at the address comes before its owner.
-    assert short_name(names_by_address(["57.144.1.1"], {"57.144.1.1": ["graph.instagram.com"]}, intel)) == "Instagram?"
+    assert short_name(names_by_address(["57.144.1.1"], {"57.144.1.1": ["graph.instagram.com"]}, intel)) == "Instagram"
     assert owner_name("GOOGLE - Google LLC") == "Google"
     assert owner_name("AKAMAI-AS - Akamai Technologies, Inc.") == "Akamai Technologies"
     assert owner_name("NTC-AS") == "NTC-AS"

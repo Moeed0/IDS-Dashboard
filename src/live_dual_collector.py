@@ -18,6 +18,7 @@ from ids.live_normalizer import normalize_live_event
 from ids.schema import ensure_schema
 from ids.snort_tls import connection as snort_connection
 from ids.snort_tls import prune as prune_snort_tls
+from ids.dns_names import answers as dns_answers, prune as prune_dns_answers, record_answers
 from ids.snort_tls import record_connections
 from ids.tls_check import PcapReader
 from ids.tls_check import prune as prune_tls_hellos
@@ -44,6 +45,8 @@ class PendingBatch:
     handshakes: list[dict] = field(default_factory=list)
     # Snort's extractor lines: its record of each TLS connection (ids/snort_tls.py).
     snort_tls: list[dict] = field(default_factory=list)
+    # Suricata's DNS answers: the name each device looked up for an address (ids/dns_names.py).
+    dns: list[dict] = field(default_factory=list)
     latest_positions: dict[str, tuple[int, int]] = field(
         default_factory=dict
     )
@@ -130,7 +133,7 @@ def flush_pending(
         return written
 
     # First write alerts. If this fails, no source position is acknowledged.
-    if pending.rows or pending.handshakes or pending.snort_tls:
+    if pending.rows or pending.handshakes or pending.snort_tls or pending.dns:
         conn = connect_database(settings.db_file)
 
         try:
@@ -139,6 +142,9 @@ def flush_pending(
 
             if pending.snort_tls:
                 record_connections(conn, pending.snort_tls)
+
+            if pending.dns:
+                record_answers(conn, pending.dns)
 
             insert_alert_batch(
                 conn,
@@ -165,6 +171,7 @@ def flush_pending(
     pending.rows.clear()
     pending.handshakes.clear()
     pending.snort_tls.clear()
+    pending.dns.clear()
     pending.latest_positions.clear()
     pending.processed_lines = 0
     return written
@@ -239,6 +246,7 @@ def run_periodic_retention(
         # Snort's TLS connections and the Client Hellos from before the
         # oldest alert's.
         prune_snort_tls(conn)
+        prune_dns_answers(conn)
         prune_tls_hellos(conn)
         conn.commit()
 
@@ -319,12 +327,14 @@ def handle_line(
     )
 
     # Suricata has many EVE event types. Only alert events are inserted;
-    # its TLS and QUIC records give the devices' fingerprints.
+    # its TLS and QUIC records give the devices' fingerprints, and its DNS
+    # answers the names the devices looked up.
     if normalized is None:
         if engine == "suricata":
             shake = handshake(event)
             if shake is not None:
                 pending.handshakes.append(shake)
+            pending.dns.extend(dns_answers(event))
         pending.record_position(
             engine,
             inode,

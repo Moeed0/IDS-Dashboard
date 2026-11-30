@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -76,9 +77,14 @@ from ids.dashboard_data import (
     selection_export,
     status,
 )
+from ids.device_names import given_names
+from ids.device_names import set_name as set_device_name
 from ids.offline_intelligence import DEFAULT_DB_PATH as INTEL_DB
 from ids.rules_off import listing as rules_off_listing
 from ids.rules_off import apply_changes as apply_rules_off
+from ids.rules_off import rules as rules_turned_off
+from ids.rule_list import STATES as RULE_STATES, ensure as ensure_rule_list, rule_page
+from ids.build_rule_index import DB_FILE as RULE_INDEX
 from ids.test_alert import result_path
 from ids.tls_fingerprints import fingerprint_list, set_label
 from ids.uptime import machine_off_periods
@@ -241,6 +247,8 @@ def create_app(
     intel_db: Path | str | None = None,
     rules_off_file: Path | str | None = None,
     rules_off_status: Path | str | None = None,
+    rule_index: Path | str | None = None,
+    rule_list: Path | str | None = None,
 ) -> Starlette:
     """The API over the live database at ``db_path``, answering requests
     that send ``token`` (every request when it is None), and the built React
@@ -253,7 +261,9 @@ def create_app(
     Send POSTs the chosen alerts' file to ``send_url`` (none: Send is off)
     with ``send_token``, through ``sender``. The rules ticked as false
     positives are kept in ``rules_off_file`` (None: ticking is off), which
-    root's ids-rules-off applies, saying how in ``rules_off_status``."""
+    root's ids-rules-off applies, saying how in ``rules_off_status``. The
+    Rules page lists every rule from the rule index ``rule_index`` (None:
+    no list), kept as ``rule_list`` (ids/rule_list.py)."""
     if token == "":
         raise ValueError("the API needs a token, or None to let every request in")
 
@@ -513,6 +523,26 @@ def create_app(
             raise BadRequest(str(exc)) from None
         return JSONResponse({"saved": True})
 
+    def device_names(request: Request) -> Response:
+        """The names given to the lab's devices: {address: {name, note, updated_ms}}."""
+        with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)) as conn:
+            return JSONResponse({"devices": given_names(conn)})
+
+    def device_name(request: Request) -> Response:
+        """Names the device at ``address`` (``name``; empty takes it away),
+        with an optional ``note``."""
+        try:
+            set_device_name(
+                db_path,
+                request.query_params.get("address", ""),
+                request.query_params.get("name", ""),
+                request.query_params.get("note"),
+                now_ms=int(time.time() * 1000),
+            )
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from None
+        return JSONResponse({"saved": True})
+
     def rules_off(request: Request) -> Response:
         """The rules ticked as false positives, and how the engines took them."""
         if rules_off_file is None:
@@ -535,6 +565,34 @@ def create_app(
         except ValueError as exc:
             raise BadRequest(str(exc)) from None
         return JSONResponse({"enabled": True, **rules_off_listing(rules_off_file, rules_off_status or "/nonexistent")})
+
+    def rule_list_screen(request: Request) -> Response:
+        """One page of every rule both engines load, chosen by ``engine``,
+        ``protocol``, ``severity``, ``state`` (on or off) and ``search``,
+        each saying whether it is on (ids/rule_list.py)."""
+        if rule_index is None or rule_list is None:
+            return JSONResponse({"enabled": False, "rows": []})
+        if not ensure_rule_list(rule_index, rule_list, {name: ids_sources[name]["config_file"] for name in ids_sources}):
+            return JSONResponse({"enabled": False, "rows": [], "error": "the rule index isn't built yet"})
+        engine = request.query_params.get("engine") or None
+        if engine is not None and engine not in engines:
+            raise BadRequest(f"engine must be one of {', '.join(engines)}")
+        state = request.query_params.get("state") or None
+        if state is not None and state not in RULE_STATES:
+            raise BadRequest(f"state must be one of {', '.join(RULE_STATES)}")
+        found = rule_page(
+            rule_list,
+            rules_turned_off(rules_off_file) if rules_off_file is not None else [],
+            engines=engines,
+            engine=engine,
+            protocol=request.query_params.get("protocol") or None,
+            severity=_int_param(request, "severity", minimum=1, maximum=4),
+            state=state,
+            search=request.query_params.get("search") or None,
+            page=_int_param(request, "page", default=1, minimum=1),
+            page_size=_int_param(request, "page_size", default=100, minimum=1, maximum=1000),
+        )
+        return JSONResponse({"enabled": True, "can_turn_off": rules_off_file is not None, **found})
 
     def rule_pair_list(request: Request) -> Response:
         return JSONResponse(rule_pairs(db_path, engines=engines))
@@ -588,6 +646,9 @@ def create_app(
         Route("/alerts/values", guarded(alert_values)),
         Route("/alerts/{alert_id:int}", guarded(alert_screen)),
         Route("/rule-pairs", guarded(rule_pair_list)),
+        Route("/devices", guarded(device_names)),
+        Route("/devices/name", guarded(device_name), methods=["POST"]),
+        Route("/rules", guarded(rule_list_screen)),
         Route("/rules-off", guarded(rules_off)),
         Route("/rules-off/apply", guarded(rules_off_apply), methods=["POST"]),
         Route("/tls-fingerprints", guarded(tls_fingerprint_list)),
@@ -725,6 +786,8 @@ def main(argv: list[str] | None = None) -> None:
         intel_db=INTEL_DB,
         rules_off_file=settings.rules_off_file,
         rules_off_status=settings.rules_off_status,
+        rule_index=RULE_INDEX,
+        rule_list=RULE_INDEX.with_name("rule_list.db"),
     )
     uvicorn.run(app, host=args.host, port=args.port)
 

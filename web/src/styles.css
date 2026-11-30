@@ -681,9 +681,10 @@ td.rule {
   text-overflow: ellipsis;
 }
 
-/* An address and port: an IPv6 one ends in "…", whole on hover. */
+/* An address and port, and who it is: a long one ends in "…", whole on
+   hover. */
 td.endpoint {
-  max-width: 21ch;
+  max-width: 34ch;
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
@@ -1335,7 +1336,8 @@ tr.ruled-off td {
   color: var(--error);
 }
 
-.rules-off td.message {
+.rules-off td.message,
+.rule-list td.message {
   width: 100%;
   max-width: 0;
   overflow: hidden;
@@ -1369,4 +1371,41 @@ tr.ruled-off td {
 
 .apply-room {
   height: 72px;
+}
+
+/* Who an address is, beside it: a lab device's name stands out, a network
+   owner's and a multicast address's use less. */
+.who {
+  margin-left: 4px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.who.owner,
+.who.special {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.name-it {
+  margin-left: 6px;
+  font-size: 12px;
+}
+
+/* The Rules page: every rule, ticked while on. */
+.rule-list td.rule,
+.rule-list td.protocol {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rule-list th.engine,
+.rule-list td.engine,
+.rule-list td.severity {
+  width: 1px;
+  white-space: nowrap;
+}
+
+.rule-list td.message {
+  white-space: nowrap;
 }

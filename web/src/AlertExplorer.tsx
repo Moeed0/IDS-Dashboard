@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertDetail } from "./AlertDetail";
+import { WhoTag, whoText } from "./DeviceName";
 import { CombinedExport } from "./CombinedExport";
 import { Fold } from "./Fold";
 import { OldAlerts } from "./OldAlerts";
@@ -66,7 +67,7 @@ const PACKET: Column = {
   hint: "The packet's ID, the same on all its alerts: its first alert's UID, from the minute it came in and its number in it",
 };
 const RULE: Column = { title: "Rule", value: ruleName, className: "rule", hint: "GID:SID:Rev" };
-const SEVERITY_WORDS = ["", "most severe", "high", "medium", "not critical"];
+export const SEVERITY_WORDS = ["", "most severe", "high", "medium", "not critical"];
 
 /** How many of the three circles are filled: 3 for severity 1, none for 4. */
 export function filledCircles(severity: number): number {
@@ -101,31 +102,40 @@ const MESSAGE: Column = {
   tip: (row) => row.message,
 };
 
-// The services Suricata (app_proto) and Snort name an encrypted connection.
-const ENCRYPTED = new Set(["tls", "quic", "ssl"]);
-
 /** What the App / Traffic column says: the connection's names (its program
- * and the service of its site), else the app OpenAppID named (Snort's
- * alerts), else "Unidentified" on an encrypted connection nothing named
- * and "No TLS" on any other. */
-export function appTraffic(row: AlertRow): { text: string; named: boolean } {
-  if (row.names) return { text: row.names, named: true };
-  if (row.app) return { text: row.app, named: true };
-  return { text: ENCRYPTED.has((row.service ?? "").toLowerCase()) ? "Unidentified" : "No TLS", named: false };
+ * and the service of its site) with where they came from (TLS, DNS or the
+ * server's IP), else the app OpenAppID named (Snort's alerts, "App ID"),
+ * else "Unidentified". */
+export function appTraffic(row: AlertRow): { text: string; source?: string; named: boolean } {
+  if (row.names) return { text: row.names, source: row.names_source ?? "TLS", named: true };
+  if (row.app) return { text: row.app, source: "App ID", named: true };
+  return { text: "Unidentified", named: false };
+}
+
+/** The column's words: "YouTube (DNS)", or "Unidentified". */
+export function appTrafficText(row: AlertRow): string {
+  const found = appTraffic(row);
+  return found.source ? `${found.text} (${found.source})` : found.text;
 }
 
 const APP: Column = {
   title: "App / Traffic",
-  value: (row) => appTraffic(row).text,
+  value: appTrafficText,
   className: "app",
   hint:
-    "The app or service: from the connection's TLS details (Suricata, or Snort's record of it), from OpenAppID (Snort), " +
-    'or from the server\'s address ("?": probable). Unidentified: encrypted, but nothing named it. No TLS: not an encrypted connection',
-  tip: (row) =>
-    [appTraffic(row).text, row.app && row.names ? `OpenAppID: ${row.app}` : ""].filter(Boolean).join(" · "),
+    "The app or service, and in brackets what named it: TLS (the connection's own handshake, Suricata's or Snort's), " +
+    "DNS (the name the device looked up for the server), IP (the server's address: a site seen there in a TLS " +
+    "handshake, or who owns it; probable) or App ID (Snort's OpenAppID). Unidentified: nothing named it",
+  tip: (row) => [appTrafficText(row), row.app && row.names ? `OpenAppID: ${row.app}` : ""].filter(Boolean).join(" · "),
   render: (row) => {
     const found = appTraffic(row);
-    return found.named ? <span className="names">{found.text}</span> : <span className="muted">{found.text}</span>;
+    return found.named ? (
+      <span className="names">
+        {found.text} <span className="muted">({found.source})</span>
+      </span>
+    ) : (
+      <span className="muted">{found.text}</span>
+    );
   },
 };
 
@@ -157,8 +167,28 @@ const TABLE_COLUMNS: Column[] = [
   RULE,
   SEVERITY,
   { title: "Protocol", value: (row) => row.protocol ?? "" },
-  { title: "Source", value: (row) => row.src ?? "", className: ENDPOINT, tip: (row) => row.src ?? "" },
-  { title: "Destination", value: (row) => row.dst ?? "", className: ENDPOINT, tip: (row) => row.dst ?? "" },
+  {
+    title: "Source",
+    value: (row) => whoText(row.src, row.src_name),
+    className: ENDPOINT,
+    tip: (row) => whoText(row.src, row.src_name),
+    render: (row) => (
+      <>
+        {row.src} <WhoTag who={row.src_name} />
+      </>
+    ),
+  },
+  {
+    title: "Destination",
+    value: (row) => whoText(row.dst, row.dst_name),
+    className: ENDPOINT,
+    tip: (row) => whoText(row.dst, row.dst_name),
+    render: (row) => (
+      <>
+        {row.dst} <WhoTag who={row.dst_name} />
+      </>
+    ),
+  },
   APP,
   MESSAGE,
 ];

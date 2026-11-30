@@ -20,7 +20,9 @@ same:
   deploy/snort/snort.lua adds to its suppress list, loaded by a reload of
   its config (SIGHUP), which keeps capturing meanwhile.
 
-An engine whose rules didn't change isn't touched. The status file (in a
+An engine whose rules didn't change isn't touched. A list the dashboard
+saves while this runs is applied as soon as this run has applied the one
+before it. The status file (in a
 folder only root writes) says when the list was applied and how each engine
 took it, for the dashboard to show.
 """
@@ -207,34 +209,62 @@ def reload_snort() -> str:
     return f"error: Snort didn't say it had reloaded its config within 4 minutes (journalctl -u {service})"
 
 
-def main() -> int:
-    if len(sys.argv) != 3:
-        print("usage: ids-rules-off <the dashboard's list> <status file>", file=sys.stderr)
-        return 2
-    listed, status_path = Path(sys.argv[1]), Path(sys.argv[2])
+def _saved(path: Path) -> bytes | None:
+    """The list as saved now (None when there is none), to see whether the
+    dashboard saved it again while it was being applied."""
+    try:
+        with open(path, "rb") as stream:
+            return stream.read(MAX_LIST_BYTES + 1)
+    except OSError:
+        return None
+
+
+def apply_list(listed: Path) -> dict:
+    """Applies the list as it is now: each engine's file written and, where
+    it changed, the engine reloaded. The status for the dashboard."""
     status: dict = {"applied_ms": int(time.time() * 1000), "engines": {}}
     try:
         rules = rules_in(listed) if listed.exists() else []
     except (OSError, ValueError) as error:
         status["error"] = f"The dashboard's list wasn't applied: {error}"
-        rules = None
-    if rules is not None:
-        status["rules"] = [{"engine": engine, "gid": gid, "sid": sid} for engine, gid, sid in rules]
-        suricata = [(gid, sid) for engine, gid, sid in rules if engine == "suricata"]
-        snort = [(gid, sid) for engine, gid, sid in rules if engine == "snort"]
-        if SURICATA_THRESHOLDS.parent.is_dir():
-            current = SURICATA_THRESHOLDS.read_text() if SURICATA_THRESHOLDS.exists() else ""
-            text = suricata_text(current, suricata)
-            changed = write(SURICATA_THRESHOLDS, text)
-            # Suricata counts every entry in the file, its own and these.
-            entries = sum(1 for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#"))
-            status["engines"]["suricata"] = reload_suricata(entries) if changed else "unchanged"
-        if SNORT_FILE.parent.is_dir():
-            changed = write(SNORT_FILE, snort_text(snort))
-            status["engines"]["snort"] = reload_snort() if changed else "unchanged"
+        return status
+    status["rules"] = [{"engine": engine, "gid": gid, "sid": sid} for engine, gid, sid in rules]
+    suricata = [(gid, sid) for engine, gid, sid in rules if engine == "suricata"]
+    snort = [(gid, sid) for engine, gid, sid in rules if engine == "snort"]
+    if SURICATA_THRESHOLDS.parent.is_dir():
+        current = SURICATA_THRESHOLDS.read_text() if SURICATA_THRESHOLDS.exists() else ""
+        text = suricata_text(current, suricata)
+        changed = write(SURICATA_THRESHOLDS, text)
+        # Suricata counts every entry in the file, its own and these.
+        entries = sum(1 for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#"))
+        status["engines"]["suricata"] = reload_suricata(entries) if changed else "unchanged"
+    if SNORT_FILE.parent.is_dir():
+        changed = write(SNORT_FILE, snort_text(snort))
+        status["engines"]["snort"] = reload_snort() if changed else "unchanged"
+    return status
+
+
+# How many times in a row the list is applied again when the dashboard saved
+# it while it was being applied.
+MAX_PASSES = 10
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        print("usage: ids-rules-off <the dashboard's list> <status file>", file=sys.stderr)
+        return 2
+    listed, status_path = Path(sys.argv[1]), Path(sys.argv[2])
     status_path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-    write(status_path, json.dumps(status, indent=2) + "\n")
-    print(json.dumps(status))
+    # A list saved while this runs doesn't start it again (systemd doesn't
+    # start a service that is already running), so it is applied here once
+    # this pass is done, until the list stays as it was applied.
+    for _ in range(MAX_PASSES):
+        before = _saved(listed)
+        status = apply_list(listed)
+        write(status_path, json.dumps(status, indent=2) + "\n")
+        print(json.dumps(status), flush=True)
+        if _saved(listed) == before:
+            break
     return 1 if "error" in status or any(value.startswith("error") for value in status["engines"].values()) else 0
 
 

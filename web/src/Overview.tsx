@@ -1,22 +1,17 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import {
   NAMES,
   byEngine,
   count,
-  errorText,
   machineTime,
   offState,
   ruleName,
-  applyRulesOff,
-  isTicked,
   ruleKey,
   useApi,
   useNow,
   useRemembered,
   type Engine,
-  type RuleChange,
   type RuleOff,
-  type RulesOff,
   type LiveData,
   type OffPeriod,
   type Options,
@@ -24,6 +19,7 @@ import {
   type TopRule,
 } from "./api";
 import { LineChart } from "./LineChart";
+import { ApplyBar, CHANGE_WORDS, OFF_WORDS, RULES_OFF_SLOW_MS, useRulesOff, type Ticking } from "./RulesOff";
 import { dayTime, duration, minuteLabel } from "./time";
 
 // The engines store alerts several times a minute on the lab network, so
@@ -116,98 +112,6 @@ function OffNote({ off = [] }: { off?: OffPeriod[] }) {
 function offInside(off: OffPeriod[] = [], startMs: number, endMs: number): number {
   return off.reduce((total, [from, to]) => total + Math.max(0, Math.min(to, endMs) - Math.max(from, startMs)), 0);
 }
-
-// The rules ticked as false positives are fetched this often, to show
-// when the engines have taken them.
-const RULES_OFF_REFRESH_MS = 5_000;
-// Waiting this long for the engines suggests root's ids-rules-off isn't
-// installed.
-const RULES_OFF_SLOW_MS = 5 * 60 * 1000;
-
-type Ticking = {
-  data: RulesOff | null;
-  error: string;
-  /** The ticks and unticks waiting for Apply, by ruleKey. */
-  pending: Map<string, RuleChange>;
-  /** Whether a rule shows ticked: as changed, else as saved. */
-  shownOff: (rule: { engine: Engine; gid: number; sid: number }) => boolean;
-  /** Ticks or unticks a rule: a change waiting for Apply, or none when it
-   * is back as saved. */
-  toggle: (rule: Omit<RuleChange, "off">, off: boolean) => void;
-  apply: () => void;
-  cancel: () => void;
-  applying: boolean;
-};
-
-/** The rules ticked as false positives: the list, refreshed, the ticks and
- * unticks waiting for Apply, and Apply, whose answer shows at once. */
-function useRulesOff(onUnauthorized: () => void): Ticking {
-  const fetched = useApi<RulesOff>("/rules-off", {}, onUnauthorized, RULES_OFF_REFRESH_MS);
-  const [saved, setSaved] = useState<{ data: RulesOff; at: number } | null>(null);
-  const [pending, setPending] = useState<Map<string, RuleChange>>(new Map());
-  const [applying, setApplying] = useState(false);
-  const [error, setError] = useState("");
-  const data = saved && (!fetched.receivedMs || saved.at >= fetched.receivedMs) ? saved.data : fetched.data;
-  const shownOff: Ticking["shownOff"] = (rule) => pending.get(ruleKey(rule))?.off ?? isTicked(rule, data);
-  const toggle: Ticking["toggle"] = (rule, off) =>
-    setPending((previous) => {
-      const next = new Map(previous);
-      if (off === isTicked(rule, data)) next.delete(ruleKey(rule));
-      else next.set(ruleKey(rule), { ...rule, off });
-      return next;
-    });
-  const apply = () => {
-    if (!pending.size || applying) return;
-    setError("");
-    setApplying(true);
-    applyRulesOff([...pending.values()])
-      .then((answer) => {
-        setSaved({ data: answer, at: Date.now() });
-        setPending(new Map());
-      })
-      .catch((reason: unknown) => setError(errorText(reason)))
-      .finally(() => setApplying(false));
-  };
-  const cancel = () => setPending(new Map());
-  return { data, error: error || fetched.error, pending, shownOff, toggle, apply, cancel, applying };
-}
-
-/** The changes waiting for Apply, at the bottom of the screen. */
-function ApplyBar({ ticking }: { ticking: Ticking }) {
-  const changes = [...ticking.pending.values()];
-  if (!changes.length) return null;
-  const off = changes.filter((change) => change.off).length;
-  const on = changes.length - off;
-  const rules = (n: number) => `${n} rule${n === 1 ? "" : "s"}`;
-  return (
-    <>
-      {/* Room under the page, so the bar never hides its end. */}
-      <div className="apply-room" />
-      <div className="apply-bar" role="region" aria-label="Rule changes waiting">
-      <span>
-        {[off ? `Turn off ${rules(off)}` : "", on ? `turn ${rules(on)} back on` : ""].filter(Boolean).join(", ")}
-        <span className="muted"> · each engine reloads once</span>
-      </span>
-      <button type="button" className="primary" disabled={ticking.applying} onClick={ticking.apply}>
-        {ticking.applying ? "Applying…" : "Apply"}
-      </button>
-      <button type="button" disabled={ticking.applying} onClick={ticking.cancel}>
-        Cancel
-      </button>
-      </div>
-    </>
-  );
-}
-
-// What a change waiting for Apply will do.
-const CHANGE_WORDS: Record<string, string> = { true: "Off at Apply", false: "On at Apply" };
-
-const OFF_WORDS = {
-  off: "Off",
-  applying: "Turning off…",
-  error: "Not turned off",
-  restoring: "Turning back on…",
-};
 
 function RuleTable({
   engine,

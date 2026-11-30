@@ -47,6 +47,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from ids.device_names import given_names, names_of
 from ids.time_utils import parse_suricata_timestamp, to_epoch_ms
 
 # How many of each kept with a fingerprint, the newest last.
@@ -513,10 +514,16 @@ def fingerprint_list(db_path: Path | str, intel_db: Path | str | None = None) ->
             LIMIT 20
             """
         ).fetchall() if hellos else []
+        given = given_names(conn)
     intel = Intel(intel_db)
     try:
+        listed = [_with_names(row, intel) for row in _rows(rows)]
+        who = names_of((row["device"] for row in listed), given, intel)
+        for row in listed:
+            if row["device"] in who:
+                row["device_name"] = who[row["device"]]
         return {
-            "fingerprints": [_with_names(row, intel) for row in _rows(rows)],
+            "fingerprints": listed,
             "packet_only": [
                 {"device": device, "ja4": ja4, "last_seen_ms": last, "connections": count, "site": site}
                 for device, ja4, last, count, site in packet_only
@@ -653,15 +660,26 @@ def connection_names(
 def short_name(names: Mapping[str, Any] | None) -> str | None:
     """``connection_names`` as a few words for a list: the program and the
     service ("Chromium Browser · Youtube"), the site when its service is
-    unknown, each name once, with "?" when named by its server's address
-    ("Tencent network?" by its owner); None when it names nothing."""
+    unknown, each name once ("Tencent network" by its address's owner);
+    None when it names nothing. ``name_source`` says where it came from."""
     if not names:
         return None
     if names.get("owner") and not names.get("site"):
-        return f"{names['owner']['name']} network?"
+        return f"{names['owner']['name']} network"
     program = (names.get("program") or {}).get("name")
-    text = " · ".join(_unique([program, names.get("service") or names.get("site")]))
-    return (text + "?" if names.get("by_address") else text) or None
+    return " · ".join(_unique([program, names.get("service") or names.get("site")])) or None
+
+
+def name_source(names: Mapping[str, Any] | None) -> str:
+    """Where ``names`` came from: "DNS" (the name the device looked up for
+    the server, ids/dns_names.py), "IP" (the server's address: a site seen
+    there in a TLS handshake, or the network that owns it) or "TLS" (the
+    connection's own TLS or QUIC handshake, Suricata's or Snort's)."""
+    if names and names.get("by_dns"):
+        return "DNS"
+    if names and names.get("by_address"):
+        return "IP"
+    return "TLS"
 
 
 def names_something(names: Mapping[str, Any] | None) -> bool:

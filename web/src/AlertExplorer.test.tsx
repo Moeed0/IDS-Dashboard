@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { RawOutput, ruleEntry } from "./AlertDetail";
-import { EngineIcon, SeverityCircles, appTraffic, arrived, filledCircles, packetKey, packetShades, tableRequest } from "./AlertExplorer";
+import { EngineIcon, SeverityCircles, appTraffic, appTrafficText, arrived, filledCircles, packetKey, packetShades, tableRequest } from "./AlertExplorer";
 import type { AlertRow } from "./api";
 
 /** A row on ``packet``; the list puts the newest first. */
@@ -13,13 +13,18 @@ function row(id: number, packet: number | string): AlertRow {
 }
 
 describe("appTraffic", () => {
-  it("names the app or traffic, and says when nothing could", () => {
-    expect(appTraffic({ ...row(1, 1), names: "YouTube", app: "HTTPS" })).toEqual({ text: "YouTube", named: true });
-    expect(appTraffic({ ...row(1, 1), engine: "snort", app: "DNS" })).toEqual({ text: "DNS", named: true });
+  it("says what named the traffic, and Unidentified when nothing did", () => {
+    expect(appTraffic({ ...row(1, 1), names: "YouTube", names_source: "DNS", app: "HTTPS" })).toEqual({
+      text: "YouTube",
+      source: "DNS",
+      named: true,
+    });
+    expect(appTrafficText({ ...row(1, 1), names: "Instagram", names_source: "IP" })).toBe("Instagram (IP)");
+    expect(appTrafficText({ ...row(1, 1), names: "YouTube" })).toBe("YouTube (TLS)");
+    expect(appTrafficText({ ...row(1, 1), engine: "snort", app: "DNS" })).toBe("DNS (App ID)");
     expect(appTraffic({ ...row(1, 1), service: "tls" })).toEqual({ text: "Unidentified", named: false });
-    expect(appTraffic({ ...row(1, 1), service: "SSL" })).toEqual({ text: "Unidentified", named: false });
-    expect(appTraffic({ ...row(1, 1), service: "dns" })).toEqual({ text: "No TLS", named: false });
-    expect(appTraffic(row(1, 1))).toEqual({ text: "No TLS", named: false });
+    expect(appTrafficText({ ...row(1, 1), service: "dns" })).toBe("Unidentified");
+    expect(appTrafficText(row(1, 1))).toBe("Unidentified");
   });
 
   it("shows each engine as a badge with its name on hover", () => {
@@ -113,31 +118,22 @@ describe("tableRequest", () => {
 });
 
 describe("RawOutput", () => {
-  it("shows each engine's record whole, this alert's first, with where the engine wrote it", () => {
-    const records = [
-      { id: 2, engine: "suricata" as const, uid: "01M6002", record: { alert: { signature_id: 2001119 }, event_type: "alert" } },
-      { id: 1, engine: "snort" as const, uid: "01M6001", record: { sid: 254, gid: 1 } },
-    ];
-    const html = renderToStaticMarkup(<RawOutput records={records} current={2} />);
+  it("shows the alert's record whole, with the file its engine wrote it to", () => {
+    const record = { id: 2, engine: "suricata" as const, uid: "01M6002", record: { alert: { signature_id: 2001119 }, event_type: "alert" } };
+    const html = renderToStaticMarkup(<RawOutput record={record} />);
 
-    expect(html).toContain("Suricata · this alert");
+    expect(html).toContain("Raw alert");
+    expect(html).toContain("Suricata");
     expect(html).toContain("/var/log/suricata/eve.json");
-    expect(html).toContain("Snort · 01M6001");
-    expect(html).toContain("/var/log/snort/alert_json.txt");
-    expect(html.indexOf("2001119")).toBeLessThan(html.indexOf("254"));
     expect(html).toContain("&quot;signature_id&quot;: 2001119");
+    expect(html).not.toContain("alert_json.txt");
   });
 
-  it("shows Snort's record of the TLS connection with the file it wrote it to", () => {
-    const records = [
-      { id: 1, engine: "snort" as const, uid: "01M6001", record: { sid: 14, gid: 129 } },
-      { id: -1, engine: "snort" as const, uid: null, source: "snort_tls", record: { server_name: "www.youtube.com" } },
-    ];
-    const html = renderToStaticMarkup(<RawOutput records={records} current={1} />);
+  it("names Snort's alert log for a Snort alert", () => {
+    const record = { id: 1, engine: "snort" as const, uid: "01M6001", record: { sid: 14, gid: 129 } };
+    const html = renderToStaticMarkup(<RawOutput record={record} />);
 
-    expect(html).toContain("Snort · this alert");
-    expect(html).toContain("Snort · the TLS connection");
-    expect(html).toContain("/var/log/snort/extractor_tls.json");
-    expect(html).toContain("www.youtube.com");
+    expect(html).toContain("/var/log/snort/alert_json.txt");
+    expect(html).toContain("&quot;gid&quot;: 129");
   });
 });

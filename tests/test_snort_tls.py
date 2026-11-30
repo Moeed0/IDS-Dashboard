@@ -149,12 +149,12 @@ def test_the_collector_stores_snort_s_tls_log_and_a_snort_alert_is_named_by_it(m
     intel_db = _intel_db(tmp_path)
 
     row = alerts(settings.db_file, engines=("snort",), intel_db=intel_db)["rows"][0]
-    # Named for sure, not "?": Snort recorded this connection's site.
-    assert row["names"] == "YouTube"
+    # Named by the connection's TLS: Snort recorded its site.
+    assert (row["names"], row["names_source"]) == ("YouTube", "TLS")
     detail = alert_detail(settings.db_file, row["id"], rule_intelligence=None, engines=("snort",), intel_db=intel_db)
     assert detail["connection"] == {
         "fingerprint": None, "program": None, "site": "www.youtube.com", "service": "YouTube",
-        "seen_by": ["snort"],
+        "seen_by": ["snort"], "source": "TLS",
         "encryption": {"version": "TLS 1.2", "cipher": "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "curve": "secp256r1"},
         "certificate": {"subject": "CN=*.youtube.com", "issuer": "CN=Amazon RSA 2048 S18,O=Amazon,C=US"},
     }

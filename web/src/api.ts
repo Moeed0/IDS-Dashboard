@@ -193,11 +193,18 @@ export interface AlertRow {
   packet?: string;
   /** Both engines alerted on its packet. */
   both: boolean;
+  /** Who each end is, when something says (ids/device_names.py). */
+  src_name?: DeviceName;
+  dst_name?: DeviceName;
   /** For a Suricata alert on a TLS or QUIC connection: its program and the
    * service of its site, each name once ("Chromium Browser · YouTube"); for
    * any alert to or from an address a TLS handshake went to, the service of
    * the sites seen there, ending in "?" ("Instagram?"). */
   names?: string;
+  /** Where ``names`` came from: the connection's own TLS or QUIC handshake,
+   * the name its device looked up in DNS for the server, or the server's
+   * address (a site seen there in a TLS handshake, or who owns it). */
+  names_source?: NameSource;
 }
 
 /** One alert, whole (/alerts/{id}): as the lists show it, the other alerts
@@ -224,6 +231,11 @@ export interface AlertDetails {
     /** Named by its server's address: the sites a TLS handshake reached
      * there, which may not be this connection's. */
     by_address?: boolean;
+    /** Named by the DNS lookup its device made for the server: the device
+     * and when it last looked the name up. */
+    by_dns?: { client: string; time_ms: number };
+    /** Where the names came from (see AlertRow names_source). */
+    source?: NameSource;
     server?: string;
     /** Named by the network that owns the server's address, when no
      * handshake reached it (iptoasn.com). */
@@ -259,6 +271,8 @@ export interface AlertDetails {
 }
 
 /** One alert's record as Snort or Suricata wrote it (alert_json.txt, eve.json). */
+export type NameSource = "TLS" | "DNS" | "IP";
+
 export interface RawRecord {
   id: number;
   engine: Engine;
@@ -468,6 +482,30 @@ export async function fetchSelection(params: Params): Promise<{ filename: string
   return { filename, text: await response.text() };
 }
 
+/** Who an address is: a lab device's given name, what a multicast or
+ * broadcast address is for, or the network that owns an internet address. */
+export interface DeviceName {
+  name: string;
+  kind: "given" | "special" | "owner";
+}
+
+/** The address alone, from "address:port", "[IPv6]:port" or an address. */
+export function bareAddress(endpoint: string | null | undefined): string {
+  const text = (endpoint ?? "").trim();
+  if (text.startsWith("[")) return text.slice(1, text.indexOf("]") > 0 ? text.indexOf("]") : undefined);
+  return text.split(":").length === 2 ? text.split(":")[0] : text;
+}
+
+/** Whether an address is on a private network (a lab device), which can be named. */
+export function isPrivateAddress(address: string): boolean {
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fe80:|fd|fc)/i.test(address);
+}
+
+/** Names the device at an address (an empty name takes it away). */
+export async function nameDevice(address: string, name: string): Promise<void> {
+  await request("/devices/name", { address, name }, undefined, "POST");
+}
+
 /** A rule ticked as a false positive, to turn off in its engine. */
 export interface RuleOff {
   engine: Engine;
@@ -494,6 +532,40 @@ export interface RulesOff {
 }
 
 /** A rule ticked (``off``) or unticked, waiting for Apply. */
+/** A rule both engines load, on the Rules page (GET /rules). */
+export interface ListedRule {
+  engine: Engine;
+  gid: number;
+  sid: number;
+  rev: number | null;
+  message: string | null;
+  protocol: string | null;
+  classtype: string | null;
+  /** 1 the most severe, as on the alerts. */
+  severity: number;
+  /** One of Snort's built-in rules (its decoders' and inspectors'). */
+  builtin: boolean;
+  /** Not turned off from the dashboard. */
+  on: boolean;
+}
+
+/** One page of the rules the filters choose (GET /rules). */
+export interface RuleListPage {
+  enabled: boolean;
+  can_turn_off?: boolean;
+  error?: string;
+  total: number;
+  page: number;
+  pages: number;
+  page_size: number;
+  /** Every rule of this machine's engines, and how many are turned off. */
+  rules: number;
+  off_count: number;
+  protocols: { name: string; count: number }[];
+  severities: { severity: number; count: number }[];
+  rows: ListedRule[];
+}
+
 export interface RuleChange {
   engine: Engine;
   gid: number;
@@ -552,6 +624,8 @@ export interface PacketOnlyFingerprint {
 }
 
 export interface TlsFingerprint {
+  /** Who the device is, when it has been named. */
+  device_name?: DeviceName;
   device: string;
   /** The JA4, or ja3:<hash> when Suricata gave none. */
   fingerprint: string;

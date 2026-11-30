@@ -15,7 +15,7 @@ import re
 import shutil
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -41,6 +41,8 @@ from ids.combined_detections import (
 )
 from ids.config import KNOWN_ENGINES
 from ids.ids_config import read_network_variables
+from ids.device_names import given_names, names_of
+from ids.dns_names import lookups as dns_lookups, names_by_dns
 from ids.snort_tls import checked, details, on_flow
 from ids.tls_check import compared
 from ids.tls_check import on_flow as hello_on_flow
@@ -49,6 +51,7 @@ from ids.tls_fingerprints import (
     Intel,
     connection_names,
     names_by_address,
+    name_source,
     names_something,
     server_sites,
     short_name,
@@ -604,9 +607,11 @@ def alerts(
             f"SELECT id, raw_json FROM alerts WHERE id IN ({', '.join('?' for _ in encrypted)})", encrypted
         ).fetchall()) if encrypted else {}
         servers = server_sites(connection, (value for row in rows for value in (row[11], row[13])))
+        looked = dns_lookups(connection, (value for row in rows for value in (row[11], row[13])))
         # Snort's record of each alert's TLS connection.
         flows = {row[0]: on_flow(connection, row[11], row[12], row[13], row[14], row[2]) for row in rows}
-    names = _connection_short_names(rows, natives, flows, hellos, servers, db_path, intel_db)
+        who = _who(connection, rows, intel_db)
+    names = _connection_short_names(rows, natives, flows, hellos, servers, looked, db_path, intel_db)
     # Each packet's rows together, where its first row stands.
     first_row: dict[Any, int] = {}
     for index, row in enumerate(rows):
@@ -631,7 +636,10 @@ def alerts(
                 row,
                 uids.get(packets.get(row[0], (row[0], False))[0]),
                 packets.get(row[0], (row[0], False))[1],
-            ) | ({"names": names[row[0]]} if names.get(row[0]) else {})
+                who,
+            ) | (
+                {"names": names[row[0]][0], "names_source": names[row[0]][1]} if names.get(row[0]) else {}
+            )
             for row in rows
         ],
     }
@@ -643,13 +651,15 @@ def _connection_short_names(
     flows: Mapping[int, Mapping[str, Any] | None],
     hellos: Mapping[int, Mapping[str, Any] | None],
     servers: Mapping[str, list[str]],
+    looked: Mapping[str, list[tuple[str, str, int, int]]],
     db_path: Path | str,
     intel_db: Path | str | None,
-) -> dict[int, str]:
-    """Each alert's connection named in a few words, by id: from its own
-    TLS or QUIC details (or its Client Hello read from the packet, when it
-    has none) or Snort's record of its connection, or else by its server's
-    address."""
+) -> dict[int, tuple[str, str]]:
+    """Each alert's connection named in a few words, by id, with where
+    the name came from (tls_fingerprints.name_source): from its own TLS or
+    QUIC details (or its Client Hello read from the packet, when it has
+    none) or Snort's record of its connection, else the name its device
+    looked up in DNS for the server, else by its server's address."""
     known = fingerprint_labels(db_path) if natives or any(hellos.values()) else {}
     intel = Intel(intel_db)
     named = {}
@@ -659,10 +669,12 @@ def _connection_short_names(
             names = checked(_names(native, known, intel), flows.get(row[0]), intel)
             if not names_something(names):
                 # The destination first: an alert usually goes to the server.
-                names = names_by_address((row[13], row[11]), servers, intel)
+                names = names_by_dns((row[13], row[11]), looked, row[2], intel) or names_by_address(
+                    (row[13], row[11]), servers, intel
+                )
             name = short_name(names)
             if name:
-                named[row[0]] = name
+                named[row[0]] = (name, name_source(names))
     finally:
         intel.close()
     return named
@@ -691,9 +703,12 @@ _LISTED = (
 )
 
 
-def _listed(row: Sequence[Any], packet_uid: Any, both: bool) -> dict[str, Any]:
+def _listed(
+    row: Sequence[Any], packet_uid: Any, both: bool, who: Mapping[str, Mapping[str, str]] | None = None,
+) -> dict[str, Any]:
     """One alert as the lists show it, from its _LISTED columns, its
-    packet's UID and whether both engines alerted on that packet."""
+    packet's UID and whether both engines alerted on that packet; with the
+    name of each end (``who``, ids/device_names.py) when it has one."""
     (
         record_id, engine, event_ts_utc, gid, sid, rev, message, classification,
         severity, protocol, service, src_addr, src_port, dst_addr, dst_port, uid, app,
@@ -719,7 +734,22 @@ def _listed(row: Sequence[Any], packet_uid: Any, both: bool) -> dict[str, Any]:
         "uid": uid_text(uid),
         "packet": uid_text(packet_uid),
         "both": both,
+        **({"src_name": (who or {})[str(src_addr)]} if str(src_addr) in (who or {}) else {}),
+        **({"dst_name": (who or {})[str(dst_addr)]} if str(dst_addr) in (who or {}) else {}),
     }
+
+
+def _who(
+    connection: sqlite3.Connection, rows: Iterable[Sequence[Any]], intel_db: Path | str | None,
+) -> dict[str, dict[str, str]]:
+    """The name of each address of the rows (_LISTED columns): a lab
+    device's given name, a multicast or broadcast address's use, or the
+    network that owns an internet address."""
+    intel = Intel(intel_db)
+    try:
+        return names_of((value for row in rows for value in (row[11], row[13])), given_names(connection), intel)
+    finally:
+        intel.close()
 
 
 def rule_pairs(db_path: Path | str, *, engines: Sequence[str] = ENGINES) -> dict[str, Any]:
@@ -1305,6 +1335,7 @@ def alert_detail(
         mine = listed[alert_id]
         flow = on_flow(connection, mine[11], mine[12], mine[13], mine[14], mine[2])
         hello = hello_on_flow(connection, mine[11], mine[12], mine[13], mine[14], mine[2])
+        who = _who(connection, listed.values(), intel_db)
     packet_uid = listed[packet][15] if packet in listed else listed[alert_id][15]
     by_id = {row["id"]: row for row in near}
     rows = sorted(
@@ -1322,9 +1353,9 @@ def alert_detail(
         fingerprint_labels=fingerprint_labels(db_path),
     )
     return {
-        "alert": _listed(listed[alert_id], packet_uid, both),
+        "alert": _listed(listed[alert_id], packet_uid, both, who),
         "same_packet": [
-            _listed(listed[other], packet_uid, both)
+            _listed(listed[other], packet_uid, both, who)
             for other in together
             if other != alert_id and other in listed
         ],
@@ -1366,10 +1397,17 @@ def _connection(
         names = checked(names, flow, intel)
         extra = details(native, flow) | ({"packet_check": check} if check else {})
         if names_something(names):
-            return names | extra
+            return names | {"source": name_source(names)} | extra
         with closing(_connect(db_path)) as connection:
             servers = server_sites(connection, (listed[11], listed[13]))
-        found = names_by_address((listed[13], listed[11]), servers, intel) or names
+            looked = dns_lookups(connection, (listed[11], listed[13]))
+        found = (
+            names_by_dns((listed[13], listed[11]), looked, listed[2], intel)
+            or names_by_address((listed[13], listed[11]), servers, intel)
+            or names
+        )
+        if found and (names_something(found) or found.get("owner")):
+            found = found | {"source": name_source(found)}
         return (found | extra) if found else (extra or None)
     finally:
         intel.close()
