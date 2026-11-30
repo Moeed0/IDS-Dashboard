@@ -80,8 +80,9 @@ export function TlsFingerprints({ onUnauthorized }: { onUnauthorized: () => void
       <p className="muted">
         Which program each device used for its encrypted connections (JA4 and JA3, from Suricata), and the services
         and sites it went to. Never what was sent inside. Programs and services are named from the threat-intel
-        database when it knows them. A fingerprint new on the network or new for a device, or on the known-bad
-        lists, raises a Suricata alert. &quot;✓ from the packets&quot;: that many of its handshakes were worked out
+        database when it knows them. Suricata alerts on a fingerprint new on the network, new for a device or on
+        the known-bad lists only while its TLS fingerprint rules are installed (they are out on the lab VM since 27
+        November 2026); the fingerprints are recorded here either way. &quot;✓ from the packets&quot;: that many of its handshakes were worked out
         again here from the Client Hello in Suricata&apos;s saved packets (the connections it alerted on) and gave
         the same JA4.
       </p>

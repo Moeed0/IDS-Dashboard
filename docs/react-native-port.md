@@ -229,8 +229,12 @@ What the screen shows:
   as false positives (`{engine, gid, sid, rule, message, added_ms}`) and
   how root's `ids-rules-off` last applied them (`{applied_ms, rules,
   engines: {snort, suricata: "reloaded" | "unchanged" | "error: …"},
-  error?}`, null before it ran); `POST /rules-off/set?engine=&gid=&sid=&off=1|0&message=`
-  ticks or unticks one (after the page asks) and answers the same.
+  error?}`, null before it ran); `POST /rules-off/apply?changes=<JSON list of {engine, gid, sid, off, message}>`
+  saves every tick and untick at once (none when one is wrong), so each
+  engine reloads once, and answers the same. Ticking or unticking on the
+  page only marks the rule ("Off at Apply", "On at Apply"); a bar at the
+  bottom of the screen says how many rules will go off and back on, with
+  Apply and Cancel.
   A rule stands "Turning off…" until `applied` has it, then "Off" (its
   row dimmed); "Not turned off" with the engine's words when it failed;
   an unticked rule still in `applied`, "Turning back on…". Below the

@@ -167,6 +167,21 @@ class PersistentJsonTailer:
             length,
         )
 
+    def _same_beginning(
+        self,
+        saved: dict,
+        current_size: int,
+    ) -> bool:
+        """Whether the log still begins with the bytes ``saved`` was
+        fingerprinted on (a whole fingerprint, not a missing one)."""
+        fingerprint = saved.get("fingerprint")
+        length = saved.get("fingerprint_length")
+        if not isinstance(fingerprint, str) or not isinstance(length, int) or length <= 0:
+            return False
+        if current_size < length:
+            return False
+        return self._fingerprint(length) == fingerprint
+
     def _saved_prefix_matches(
         self,
         saved: dict,
@@ -273,6 +288,21 @@ class PersistentJsonTailer:
             )
             return (
                 0,
+                fingerprint,
+                fingerprint_length,
+            )
+
+        # Shorter than where reading stopped, but still beginning as it did:
+        # not rotated, but cut short by a crash (the machine lost the
+        # engine's last writes, after the collector had read them). Read on
+        # from its end; reading it again from the start would store every
+        # alert in it a second time (30 Nov 2026: 1.5 million).
+        if size < saved_offset and self._same_beginning(saved, size):
+            fingerprint, fingerprint_length = (
+                self._fingerprint_for_size(size)
+            )
+            return (
+                size,
                 fingerprint,
                 fingerprint_length,
             )

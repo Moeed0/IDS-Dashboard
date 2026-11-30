@@ -592,21 +592,28 @@ def test_rules_are_ticked_as_false_positives_for_root_to_turn_off(db_path, tmp_p
     code, _, body = _get(app, "/rules-off")
     assert (code, json.loads(body)) == (200, {"enabled": True, "rules": [], "applied": None})
 
-    code, _, body = _get(
-        app, "/rules-off/set", method="POST", engine="suricata", gid="1", sid="2200007", off="1",
-        message="SURICATA IPv4 padding required",
-    )
+    # Several ticks in one Apply: one save.
+    changes = [
+        {"engine": "suricata", "gid": 1, "sid": 2200007, "off": True, "message": "SURICATA IPv4 padding required"},
+        {"engine": "snort", "gid": 116, "sid": 444, "off": True, "message": "(ipv4) IPv4 option set"},
+    ]
+    code, _, body = _get(app, "/rules-off/apply", method="POST", changes=json.dumps(changes))
     assert code == 200
-    assert [(rule["engine"], rule["rule"]) for rule in json.loads(body)["rules"]] == [("suricata", "1:2200007")]
+    assert [(rule["engine"], rule["rule"]) for rule in json.loads(body)["rules"]] == [
+        ("suricata", "1:2200007"), ("snort", "116:444"),
+    ]
     assert json.loads(listed.read_text())["rules"][0]["message"] == "SURICATA IPv4 padding required"
-    # A GET can't tick, a wrong engine is refused, and the token is needed.
-    assert _get(app, "/rules-off/set", engine="snort", gid="1", sid="2")[0] == 405
-    assert _get(app, "/rules-off/set", method="POST", engine="zeek", gid="1", sid="2")[0] == 400
-    assert _get(app, "/rules-off/set", method="POST", token=None, engine="snort", gid="1", sid="2")[0] == 401
-    code, _, body = _get(app, "/rules-off/set", method="POST", engine="suricata", gid="1", sid="2200007", off="0")
+    # A GET can't apply; a wrong change saves none of them; the token is needed.
+    assert _get(app, "/rules-off/apply", changes=json.dumps(changes))[0] == 405
+    wrong = [{"engine": "snort", "gid": 1, "sid": 2, "off": False}, {"engine": "zeek", "gid": 1, "sid": 2, "off": True}]
+    assert _get(app, "/rules-off/apply", method="POST", changes=json.dumps(wrong))[0] == 400
+    assert _get(app, "/rules-off/apply", method="POST", changes="not json")[0] == 400
+    assert _get(app, "/rules-off/apply", method="POST", token=None, changes=json.dumps(changes))[0] == 401
+    back = [{"engine": "suricata", "gid": 1, "sid": 2200007, "off": False}, {"engine": "snort", "gid": 116, "sid": 444, "off": False}]
+    code, _, body = _get(app, "/rules-off/apply", method="POST", changes=json.dumps(back))
     assert json.loads(body)["rules"] == []
 
     # Not set up: nothing to tick.
     off = create_app(db_path=db_path, ids_sources={}, token=TOKEN, rule_intelligence=None, web_dist=None)
     assert json.loads(_get(off, "/rules-off")[2])["enabled"] is False
-    assert _get(off, "/rules-off/set", method="POST", engine="snort", gid="1", sid="2")[0] == 400
+    assert _get(off, "/rules-off/apply", method="POST", changes=json.dumps(changes))[0] == 400

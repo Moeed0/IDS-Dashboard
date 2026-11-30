@@ -86,10 +86,11 @@ network interface (afpacket)
   - the last hour's alerts, and the packets one or both engines alerted on;
   - the last 24 hours, or a live chart of the last 15 minutes, with the
     times the machine was off shaded;
-  - the top rules, each with an FP box: ticking a rule as a false positive
-    turns it off in its engine within a minute or two, and unticking it (or
-    "Turn back on" in the list of rules turned off below them) turns it on
-    again. Root's `ids-rules-off` does it, once
+  - the top rules, each with an FP box: tick the false positives (and
+    untick, or "Turn back on" in the list of rules turned off below them,
+    the ones to bring back), then Apply in the bar at the bottom: the rules
+    are turned off or on in their engines within a minute or two, each
+    engine reloading once for them all. Root's `ids-rules-off` does it, once
     `sudo deploy/install-rules-off.sh` has set it up: it suppresses the
     rule (Suricata's threshold file, Snort's suppress list) and reloads
     the engine, which keeps capturing meanwhile. With

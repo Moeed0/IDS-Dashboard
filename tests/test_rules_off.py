@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ids.rules_off import listing, rules, set_rule
+from ids.rules_off import apply_changes, listing, rules, set_rule
 
 APPLIER = Path(__file__).resolve().parents[1] / "deploy" / "rules-off" / "ids-rules-off.py"
 
@@ -24,14 +24,26 @@ def test_the_dashboard_ticks_and_unticks_rules(tmp_path):
 
     set_rule(path, "suricata", "1", "2002752", True, message="ET INFO Reserved Internal IP Traffic", now_ms=5)
     set_rule(path, "snort", 129, 14, True, message="(stream_tcp) TCP timestamp is missing", now_ms=6)
-    # Ticked again: once, the newest.
+    # Ticked again: once, as first ticked.
     set_rule(path, "snort", 129, 14, True, message="(stream_tcp) TCP timestamp is missing", now_ms=7)
     assert [(rule["engine"], rule["rule"], rule["added_ms"]) for rule in rules(path)] == [
-        ("suricata", "1:2002752", 5), ("snort", "129:14", 7),
+        ("suricata", "1:2002752", 5), ("snort", "129:14", 6),
     ]
     set_rule(path, "suricata", 1, 2002752, False, now_ms=8)
     assert [rule["rule"] for rule in rules(path)] == ["129:14"]
     assert not list(path.parent.glob(".*.saving"))
+
+    # Several at once; one wrong change saves none.
+    apply_changes(path, [
+        {"engine": "snort", "gid": 116, "sid": 444, "off": True, "message": "(ipv4) IPv4 option set"},
+        {"engine": "snort", "gid": 129, "sid": 14, "off": False},
+    ], now_ms=10)
+    assert [rule["rule"] for rule in rules(path)] == ["116:444"]
+    with pytest.raises(ValueError):
+        apply_changes(path, [{"engine": "snort", "gid": 116, "sid": 444, "off": False}, {"engine": "zeek"}], now_ms=11)
+    assert [rule["rule"] for rule in rules(path)] == ["116:444"]
+    with pytest.raises(ValueError):
+        apply_changes(path, [], now_ms=11)
 
     for engine, gid, sid in (("zeek", 1, 2), ("snort", "x", 2), ("snort", 1, 0), ("snort", 1, 2**32)):
         with pytest.raises(ValueError):

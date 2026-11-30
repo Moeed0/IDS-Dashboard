@@ -1341,3 +1341,32 @@ tr.ruled-off td {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* A tick or untick waiting for Apply. */
+.off-state.waiting {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* The ticks and unticks waiting, with Apply and Cancel, at the bottom of the
+   screen while there are any. */
+.apply-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 6;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+}
+
+.apply-room {
+  height: 72px;
+}

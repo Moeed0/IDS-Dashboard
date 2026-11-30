@@ -328,3 +328,28 @@ def test_rotated_copies_are_listed_newest_first(tmp_path):
     assert [path.name for path in rotated_files(tmp_path / "eve.json")] == [
         "eve.json.1", "eve.json.1.gz", "eve.json.2.gz", "eve.json.10.gz",
     ]
+
+
+def test_a_log_cut_short_by_a_crash_is_read_on_from_its_end_not_again(tmp_path):
+    path = tmp_path / "alert_json.txt"
+    state = tmp_path / "state.json"
+    _write(path, _lines(1, 20))
+    tailer = PersistentJsonTailer(path, state, "snort", start_at_end=False)
+    before = []
+    _consume_and_ack(tailer, before)
+
+    # The machine lost the engine's last writes (a power-off): the log is
+    # shorter than where reading stopped, but begins as it did.
+    data = path.read_bytes()
+    path.write_bytes(data[: len(data) - 300])
+    restarted = PersistentJsonTailer(path, state, "snort", start_at_end=False)
+    nothing = []
+    _consume_and_ack(restarted, nothing)
+    assert nothing == []
+
+    # The engine writes on: only the new lines are read.
+    _write(path, _lines(50, 52, "B"), "a")
+    after = []
+    _consume_and_ack(restarted, after)
+    assert before == _lines(1, 20)
+    assert after == _lines(50, 52, "B")

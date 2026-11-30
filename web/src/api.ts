@@ -493,14 +493,29 @@ export interface RulesOff {
   } | null;
 }
 
-/** Ticks a rule as a false positive (``off``) or unticks it; the list after. */
-export async function setRuleOff(
-  rule: { engine: Engine; gid: number; sid: number; message: string },
-  off: boolean,
-): Promise<RulesOff> {
-  const params = { engine: rule.engine, gid: rule.gid, sid: rule.sid, message: rule.message, off: off ? 1 : 0 };
-  return (await (await request("/rules-off/set", params, undefined, "POST")).json()) as RulesOff;
+/** A rule ticked (``off``) or unticked, waiting for Apply. */
+export interface RuleChange {
+  engine: Engine;
+  gid: number;
+  sid: number;
+  rule: string;
+  message: string;
+  off: boolean;
 }
+
+/** Saves every tick and untick at once, so each engine reloads once; the
+ * list after. */
+export async function applyRulesOff(changes: RuleChange[]): Promise<RulesOff> {
+  const sent = changes.map(({ engine, gid, sid, message, off }) => ({ engine, gid, sid, message, off }));
+  return (await (await request("/rules-off/apply", { changes: JSON.stringify(sent) }, undefined, "POST")).json()) as RulesOff;
+}
+
+/** The key a rule's change is kept under. */
+export const ruleKey = (rule: { engine: Engine; gid: number; sid: number }) => `${rule.engine}:${rule.gid}:${rule.sid}`;
+
+/** Whether a rule is ticked in the saved list. */
+export const isTicked = (rule: { engine: Engine; gid: number; sid: number }, data: RulesOff | null) =>
+  !!data?.rules.some((other) => ruleKey(other) === ruleKey(rule));
 
 const sameRule = (a: { engine: Engine; gid: number; sid: number }, b: { engine: Engine; gid: number; sid: number }) =>
   a.engine === b.engine && a.gid === b.gid && a.sid === b.sid;

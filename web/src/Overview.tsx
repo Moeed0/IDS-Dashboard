@@ -7,11 +7,14 @@ import {
   machineTime,
   offState,
   ruleName,
-  setRuleOff,
+  applyRulesOff,
+  isTicked,
+  ruleKey,
   useApi,
   useNow,
   useRemembered,
   type Engine,
+  type RuleChange,
   type RuleOff,
   type RulesOff,
   type LiveData,
@@ -124,30 +127,80 @@ const RULES_OFF_SLOW_MS = 5 * 60 * 1000;
 type Ticking = {
   data: RulesOff | null;
   error: string;
-  /** Ticks (or unticks) a rule, after asking. */
-  toggle: (rule: { engine: Engine; gid: number; sid: number; message: string; rule: string }, off: boolean) => void;
+  /** The ticks and unticks waiting for Apply, by ruleKey. */
+  pending: Map<string, RuleChange>;
+  /** Whether a rule shows ticked: as changed, else as saved. */
+  shownOff: (rule: { engine: Engine; gid: number; sid: number }) => boolean;
+  /** Ticks or unticks a rule: a change waiting for Apply, or none when it
+   * is back as saved. */
+  toggle: (rule: Omit<RuleChange, "off">, off: boolean) => void;
+  apply: () => void;
+  cancel: () => void;
+  applying: boolean;
 };
 
-/** The rules ticked as false positives: the list, refreshed, and a way to
- * tick and untick, whose answer shows at once. */
+/** The rules ticked as false positives: the list, refreshed, the ticks and
+ * unticks waiting for Apply, and Apply, whose answer shows at once. */
 function useRulesOff(onUnauthorized: () => void): Ticking {
   const fetched = useApi<RulesOff>("/rules-off", {}, onUnauthorized, RULES_OFF_REFRESH_MS);
   const [saved, setSaved] = useState<{ data: RulesOff; at: number } | null>(null);
+  const [pending, setPending] = useState<Map<string, RuleChange>>(new Map());
+  const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const data = saved && (!fetched.receivedMs || saved.at >= fetched.receivedMs) ? saved.data : fetched.data;
-  const toggle: Ticking["toggle"] = (rule, off) => {
-    const question = off
-      ? `Turn off ${NAMES[rule.engine]} rule ${rule.rule} as a false positive?\n\n${rule.message}\n\n` +
-        `${NAMES[rule.engine]} stops raising it within a minute or two, until you tick it back on.`
-      : `Turn ${NAMES[rule.engine]} rule ${rule.rule} back on?\n\n${rule.message}`;
-    if (!window.confirm(question)) return;
+  const shownOff: Ticking["shownOff"] = (rule) => pending.get(ruleKey(rule))?.off ?? isTicked(rule, data);
+  const toggle: Ticking["toggle"] = (rule, off) =>
+    setPending((previous) => {
+      const next = new Map(previous);
+      if (off === isTicked(rule, data)) next.delete(ruleKey(rule));
+      else next.set(ruleKey(rule), { ...rule, off });
+      return next;
+    });
+  const apply = () => {
+    if (!pending.size || applying) return;
     setError("");
-    setRuleOff(rule, off)
-      .then((answer) => setSaved({ data: answer, at: Date.now() }))
-      .catch((reason: unknown) => setError(errorText(reason)));
+    setApplying(true);
+    applyRulesOff([...pending.values()])
+      .then((answer) => {
+        setSaved({ data: answer, at: Date.now() });
+        setPending(new Map());
+      })
+      .catch((reason: unknown) => setError(errorText(reason)))
+      .finally(() => setApplying(false));
   };
-  return { data, error: error || fetched.error, toggle };
+  const cancel = () => setPending(new Map());
+  return { data, error: error || fetched.error, pending, shownOff, toggle, apply, cancel, applying };
 }
+
+/** The changes waiting for Apply, at the bottom of the screen. */
+function ApplyBar({ ticking }: { ticking: Ticking }) {
+  const changes = [...ticking.pending.values()];
+  if (!changes.length) return null;
+  const off = changes.filter((change) => change.off).length;
+  const on = changes.length - off;
+  const rules = (n: number) => `${n} rule${n === 1 ? "" : "s"}`;
+  return (
+    <>
+      {/* Room under the page, so the bar never hides its end. */}
+      <div className="apply-room" />
+      <div className="apply-bar" role="region" aria-label="Rule changes waiting">
+      <span>
+        {[off ? `Turn off ${rules(off)}` : "", on ? `turn ${rules(on)} back on` : ""].filter(Boolean).join(", ")}
+        <span className="muted"> · each engine reloads once</span>
+      </span>
+      <button type="button" className="primary" disabled={ticking.applying} onClick={ticking.apply}>
+        {ticking.applying ? "Applying…" : "Apply"}
+      </button>
+      <button type="button" disabled={ticking.applying} onClick={ticking.cancel}>
+        Cancel
+      </button>
+      </div>
+    </>
+  );
+}
+
+// What a change waiting for Apply will do.
+const CHANGE_WORDS: Record<string, string> = { true: "Off at Apply", false: "On at Apply" };
 
 const OFF_WORDS = {
   off: "Off",
@@ -192,16 +245,17 @@ function RuleTable({
             const { gid, sid } = rule;
             const known = gid !== null && sid !== null;
             const state = known && ticking.data ? offState({ engine, gid, sid }, ticking.data) : null;
-            const ticked = state === "off" || state === "applying" || state === "error";
+            const change = known ? ticking.pending.get(ruleKey({ engine, gid, sid })) : undefined;
+            const ticked = known && ticking.shownOff({ engine, gid, sid });
             return (
-            <tr key={`${rule.rule}:${rule.rev}`} className={state === "off" ? "ruled-off" : undefined}>
+            <tr key={`${rule.rule}:${rule.rev}`} className={state === "off" && !change ? "ruled-off" : undefined}>
               {canTick && (
                 <td className="tick">
                   {known && (
                     <input
                       type="checkbox"
                       checked={ticked}
-                      title={state ? OFF_WORDS[state] : "False positive: turn this rule off"}
+                      title={change ? CHANGE_WORDS[String(change.off)] : state ? OFF_WORDS[state] : "False positive: turn this rule off"}
                       aria-label={`False positive: turn ${ruleName(rule)} off`}
                       onChange={(event) =>
                         ticking.toggle({ engine, gid, sid, message: rule.message, rule: `${gid}:${sid}` }, event.target.checked)
@@ -222,7 +276,11 @@ function RuleTable({
                 {count(rule.alerts)}
               </td>
               <td className="message" title={rule.message}>
-                {state && <span className={`off-state ${state}`}>{OFF_WORDS[state]}</span>}
+                {change ? (
+                  <span className="off-state waiting">{CHANGE_WORDS[String(change.off)]}</span>
+                ) : (
+                  state && <span className={`off-state ${state}`}>{OFF_WORDS[state]}</span>
+                )}
                 {rule.message}
               </td>
             </tr>
@@ -410,6 +468,7 @@ export function Overview({
             ))}
           </div>
           <RulesOffList ticking={ticking} onSearch={onSearch} />
+          <ApplyBar ticking={ticking} />
         </section>
       )}
     </>
@@ -432,7 +491,7 @@ function RulesOffList({ ticking, onSearch }: { ticking: Ticking; onSearch: (text
   if (!shown.length) {
     return (
       <p className="muted">
-        Tick a rule&apos;s FP box to turn it off as a false positive in its engine; untick it to turn it back on.
+        Tick the FP box of each false-positive rule, then Apply to turn them off in their engines; untick and Apply to turn one back on.
       </p>
     );
   }
@@ -455,6 +514,7 @@ function RulesOffList({ ticking, onSearch }: { ticking: Ticking; onSearch: (text
           <tbody>
             {shown.map((rule) => {
               const state = offState(rule, data);
+              const change = ticking.pending.get(ruleKey(rule));
               const engineWords = data.applied?.engines?.[rule.engine] ?? "";
               return (
                 <tr key={`${rule.engine}:${rule.gid}:${rule.sid}`}>
@@ -465,7 +525,11 @@ function RulesOffList({ ticking, onSearch }: { ticking: Ticking; onSearch: (text
                     </button>
                   </td>
                   <td>
-                    {state && <span className={`off-state ${state}`}>{OFF_WORDS[state]}</span>}
+                    {change ? (
+                      <span className="off-state waiting">{CHANGE_WORDS[String(change.off)]}</span>
+                    ) : (
+                      state && <span className={`off-state ${state}`}>{OFF_WORDS[state]}</span>
+                    )}
                     {state === "error" && (
                       <div className="differs">{data.applied?.error ?? engineWords.replace(/^error: /, "")}</div>
                     )}
@@ -474,14 +538,17 @@ function RulesOffList({ ticking, onSearch }: { ticking: Ticking; onSearch: (text
                     {rule.message}
                   </td>
                   <td>
-                    {state !== "restoring" && (
+{state !== "restoring" && (
                       <button
                         type="button"
                         onClick={() =>
-                          ticking.toggle({ engine: rule.engine, gid: rule.gid, sid: rule.sid, message: rule.message, rule: rule.rule }, false)
+                          ticking.toggle(
+                            { engine: rule.engine, gid: rule.gid, sid: rule.sid, message: rule.message, rule: rule.rule },
+                            !!change,
+                          )
                         }
                       >
-                        Turn back on
+                        {change ? "Keep off" : "Turn back on"}
                       </button>
                     )}
                   </td>

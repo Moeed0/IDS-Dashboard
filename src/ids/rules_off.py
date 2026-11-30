@@ -48,19 +48,42 @@ def _number(value: Any, name: str) -> int:
 def set_rule(
     path: Path | str, engine: str, gid: Any, sid: Any, off: bool, *, message: str = "", now_ms: int,
 ) -> list[dict[str, Any]]:
-    """Ticks a rule (``off``) or unticks it, saving the list in one go (a
-    reader never sees half of it); the list."""
-    if engine not in ENGINES:
-        raise ValueError(f"engine must be one of {', '.join(ENGINES)}")
-    gid, sid = _number(gid, "gid"), _number(sid, "sid")
-    listed = [rule for rule in rules(path) if (rule.get("engine"), rule.get("gid"), rule.get("sid")) != (engine, gid, sid)]
-    if off:
-        if len(listed) >= MAX_RULES:
-            raise ValueError(f"at most {MAX_RULES} rules can be turned off here")
-        listed.append({
-            "engine": engine, "gid": gid, "sid": sid, "rule": f"{gid}:{sid}",
-            "message": str(message or "").strip()[:MAX_MESSAGE], "added_ms": now_ms,
-        })
+    """Ticks a rule (``off``) or unticks it; the list."""
+    return apply_changes(
+        path, [{"engine": engine, "gid": gid, "sid": sid, "off": off, "message": message}], now_ms=now_ms,
+    )
+
+
+def apply_changes(path: Path | str, changes: Any, *, now_ms: int) -> list[dict[str, Any]]:
+    """Ticks and unticks several rules at once (``changes``: a list of
+    {engine, gid, sid, off, message}), saving the list in one go, so the
+    engines reload once for them all (a reader never sees half of it); the
+    list. Nothing is saved when any change is wrong."""
+    if not isinstance(changes, list) or not changes:
+        raise ValueError("changes must be a list of rules")
+    if len(changes) > MAX_RULES:
+        raise ValueError(f"at most {MAX_RULES} changes at a time")
+    listed = rules(path)
+    for change in changes:
+        if not isinstance(change, dict):
+            raise ValueError("each change must be a rule")
+        engine = change.get("engine")
+        if engine not in ENGINES:
+            raise ValueError(f"engine must be one of {', '.join(ENGINES)}")
+        gid, sid = _number(change.get("gid"), "gid"), _number(change.get("sid"), "sid")
+        kept = [rule for rule in listed if (rule.get("engine"), rule.get("gid"), rule.get("sid")) != (engine, gid, sid)]
+        if change.get("off"):
+            # Ticked again: kept as it was, with when it was first ticked.
+            same = [rule for rule in listed if rule not in kept]
+            if same:
+                continue
+            if len(kept) >= MAX_RULES:
+                raise ValueError(f"at most {MAX_RULES} rules can be turned off here")
+            kept.append({
+                "engine": engine, "gid": gid, "sid": sid, "rule": f"{gid}:{sid}",
+                "message": str(change.get("message") or "").strip()[:MAX_MESSAGE], "added_ms": now_ms,
+            })
+        listed = kept
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.saving")

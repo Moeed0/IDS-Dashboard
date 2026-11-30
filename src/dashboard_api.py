@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import json
 import os
 import re
 import secrets
@@ -77,7 +78,7 @@ from ids.dashboard_data import (
 )
 from ids.offline_intelligence import DEFAULT_DB_PATH as INTEL_DB
 from ids.rules_off import listing as rules_off_listing
-from ids.rules_off import set_rule as set_rule_off
+from ids.rules_off import apply_changes as apply_rules_off
 from ids.test_alert import result_path
 from ids.tls_fingerprints import fingerprint_list, set_label
 from ids.uptime import machine_off_periods
@@ -520,21 +521,17 @@ def create_app(
             {"enabled": True, **rules_off_listing(rules_off_file, rules_off_status or "/nonexistent")}
         )
 
-    def rule_off(request: Request) -> Response:
-        """Ticks a rule as a false positive (``off=1``) or unticks it
-        (``off=0``): ``engine``, ``gid``, ``sid`` and its ``message``."""
+    def rules_off_apply(request: Request) -> Response:
+        """Ticks and unticks rules as false positives, all at once:
+        ``changes``, a JSON list of {engine, gid, sid, off, message}."""
         if rules_off_file is None:
             raise BadRequest("turning rules off isn't set up on this machine")
         try:
-            set_rule_off(
-                rules_off_file,
-                request.query_params.get("engine", ""),
-                request.query_params.get("gid"),
-                request.query_params.get("sid"),
-                request.query_params.get("off", "1") not in ("0", "false", ""),
-                message=request.query_params.get("message", ""),
-                now_ms=int(time.time() * 1000),
-            )
+            changes = json.loads(request.query_params.get("changes", ""))
+        except ValueError:
+            raise BadRequest("changes must be a JSON list of rules") from None
+        try:
+            apply_rules_off(rules_off_file, changes, now_ms=int(time.time() * 1000))
         except ValueError as exc:
             raise BadRequest(str(exc)) from None
         return JSONResponse({"enabled": True, **rules_off_listing(rules_off_file, rules_off_status or "/nonexistent")})
@@ -592,7 +589,7 @@ def create_app(
         Route("/alerts/{alert_id:int}", guarded(alert_screen)),
         Route("/rule-pairs", guarded(rule_pair_list)),
         Route("/rules-off", guarded(rules_off)),
-        Route("/rules-off/set", guarded(rule_off), methods=["POST"]),
+        Route("/rules-off/apply", guarded(rules_off_apply), methods=["POST"]),
         Route("/tls-fingerprints", guarded(tls_fingerprint_list)),
         Route("/tls-fingerprints/label", guarded(tls_fingerprint_label), methods=["POST"]),
         Route("/export/window", guarded(export_window_screen)),

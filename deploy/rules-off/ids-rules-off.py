@@ -162,19 +162,28 @@ def _journal(service: str, since: str) -> str:
     ).stdout
 
 
+SNORT_ALERTS = Path("/var/log/snort/alert_json.txt")
+
+
 def _wait_until_capturing(service: str) -> bool:
-    """Waits for Snort to have started capturing since it last started (a
-    reload signal while it is still loading its rules isn't taken)."""
+    """Waits for Snort to be capturing since it last started (a reload
+    signal while it is still loading its rules isn't taken): its alert log
+    written after it started. On this network it alerts every few seconds."""
     started = subprocess.run(
         ["systemctl", "show", service, "-p", "ActiveEnterTimestamp", "--value"], capture_output=True, text=True,
     ).stdout.strip()
-    since = " ".join(started.split()[1:3]) if started else ""
+    since = subprocess.run(["date", "-d", started, "+%s"], capture_output=True, text=True).stdout.strip()
+    if not since.isdigit():
+        return True
     deadline = time.monotonic() + RELOAD_SECONDS
-    while since and time.monotonic() < deadline:
-        if "commencing packet processing" in _journal(service, since).lower():
-            return True
+    while time.monotonic() < deadline:
+        try:
+            if SNORT_ALERTS.stat().st_mtime > int(since) + 1:
+                return True
+        except OSError:
+            pass
         time.sleep(3)
-    return not since
+    return False
 
 
 def reload_snort() -> str:
