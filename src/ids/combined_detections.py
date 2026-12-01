@@ -11,8 +11,12 @@ A Snort and a Suricata alert are on the same packet when they name the same
 packet source and destination, give the same IP ID and TCP or ICMP sequence
 numbers wherever both engines give them (Snort writes them; Suricata's are
 read from the raw packet in eve's alert ``packet``), and are at most 1 ms
-apart when such a value (not 0) agrees, 100 µs when none does. Each packet pairs with at most one packet of the other engine,
-the closest in time first. Alerts without IP addresses are never combined.
+apart when such a value (not 0) agrees, 100 µs when none does. Each packet pairs with at most one packet of the other engine:
+the pair nearest the engines' usual time gap first (Suricata stamps a packet
+some microseconds after Snort; the gap is the median over the window's pairs
+that can only go one way), and no two pairs cross, so that the copies of a
+packet sent twice, the same in every header, pair in the order both engines
+saw them. Alerts without IP addresses are never combined.
 
 Every alert's IDS output is kept, split so nothing is written twice: fields
 that are the same on every alert of a rule go to that rule in the file's
@@ -708,6 +712,37 @@ def _engine_packet_key(match: _Match) -> tuple[Any, ...]:
     return ("time", match.time_us, match.native.get("packet") or match.packet)
 
 
+def _uncross(chosen: dict[int, int], possible: set[tuple[int, int]]) -> None:
+    """Swaps crossing pairs (Snort's earlier packet with Suricata's later
+    one) where the swapped pairs are possible too: copies of a packet sent
+    twice reach both engines in the same order. ``chosen``: Snort's packet
+    to Suricata's, each list oldest first."""
+    swapped = True
+    while swapped:
+        swapped = False
+        order = sorted(chosen)
+        for first, i in enumerate(order):
+            for k in order[first + 1:]:
+                if chosen[i] > chosen[k] and (i, chosen[k]) in possible and (k, chosen[i]) in possible:
+                    chosen[i], chosen[k] = chosen[k], chosen[i]
+                    swapped = True
+
+
+def _usual_gap(pairs: list[tuple[int, int, int]]) -> float:
+    """How much later Suricata stamps a packet than Snort, in µs: the median
+    over the pairs (Suricata's time minus Snort's, Snort's packet, Suricata's
+    packet) whose packets have no other pair; 0 with none."""
+    snort_pairs = Counter(i for _, i, _ in pairs)
+    suricata_pairs = Counter(j for _, _, j in pairs)
+    alone = sorted(
+        difference for difference, i, j in pairs if snort_pairs[i] == 1 and suricata_pairs[j] == 1
+    )
+    if not alone:
+        return 0.0
+    middle = len(alone) // 2
+    return float(alone[middle]) if len(alone) % 2 else (alone[middle - 1] + alone[middle]) / 2
+
+
 @dataclass
 class _Packet:
     snort: list[_Match]
@@ -721,8 +756,11 @@ class _Packet:
 def _packets(matches: list[_Match]) -> list[_Packet]:
     """The packets the alerts are on, oldest first. A Snort packet and a
     Suricata packet are one packet when their first alerts pass _same_packet;
-    each packet pairs with at most one of the other engine's, the closest in
-    time first."""
+    each packet pairs with at most one of the other engine's, the pair
+    nearest the engines' usual gap first (_usual_gap), and no two pairs
+    cross: a packet sent twice has two copies alike in every header, which
+    both engines see in the same order, and the closest stamps can be the
+    wrong copy's."""
     by_engine: dict[str, dict[tuple[Any, ...], list[_Match]]] = {"snort": {}, "suricata": {}}
     for match in sorted(matches, key=lambda match: match.time_us):
         by_engine[match.engine].setdefault(_engine_packet_key(match), []).append(match)
@@ -735,18 +773,22 @@ def _packets(matches: list[_Match]) -> list[_Packet]:
         j = bisect.bisect_left(suricata_times, left[0].time_us - _SAME_PACKET_ID_TOLERANCE_US)
         while j < len(suricata_times) and suricata_times[j] <= left[0].time_us + _SAME_PACKET_ID_TOLERANCE_US:
             if _same_packet(left[0], suricata_packets[j][0]):
-                pairs.append((abs(left[0].time_us - suricata_times[j]), i, j))
+                pairs.append((suricata_times[j] - left[0].time_us, i, j))
             j += 1
-    # Closest pairs first.
-    pairs.sort()
-    packets: list[_Packet] = []
-    used_snort: set[int] = set()
+    gap = _usual_gap(pairs)
+    possible = {(i, j) for _, i, j in pairs}
+    # The pairs nearest the usual gap first.
+    pairs = sorted((abs(difference - gap), i, j) for difference, i, j in pairs)
+    chosen: dict[int, int] = {}
     used_suricata: set[int] = set()
     for _, i, j in pairs:
-        if i not in used_snort and j not in used_suricata:
-            used_snort.add(i)
+        if i not in chosen and j not in used_suricata:
+            chosen[i] = j
             used_suricata.add(j)
-            packets.append(_Packet(snort_packets[i], suricata_packets[j]))
+    _uncross(chosen, possible)
+    packets = [_Packet(snort_packets[i], suricata_packets[j]) for i, j in chosen.items()]
+    used_snort = set(chosen)
+    used_suricata = set(chosen.values())
     packets += [_Packet(alerts, []) for i, alerts in enumerate(snort_packets) if i not in used_snort]
     packets += [_Packet([], alerts) for j, alerts in enumerate(suricata_packets) if j not in used_suricata]
     packets.sort(key=lambda packet: (

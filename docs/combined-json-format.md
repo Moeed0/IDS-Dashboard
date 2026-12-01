@@ -171,8 +171,12 @@ reassembled TCP segment (`pkt_gen: stream_tcp`) have no header values of their
 own, IPv6 has no IP ID, and Suricata alerts from before 2 Nov 11:48 have no raw
 packet.
 
-Each packet pairs with at most one packet of the other engine, the closest in
-time first. The engines' direction labels (`dir`, `direction`) are not
+Each packet pairs with at most one packet of the other engine, the pair nearest
+the engines' usual time gap first: Suricata stamps a packet some microseconds
+after Snort, and the gap is the median over the window's pairs that can only go
+one way. A packet sent twice (the router sends its broadcasts twice) has two
+copies alike in every header, and the closest stamps can be the wrong copy's;
+both engines see the copies in the same order, so no two pairs cross. The engines' direction labels (`dir`, `direction`) are not
 compared: each labels direction against its own idea of which side started the
 flow, and for ICMP they disagree. Alerts without IP addresses (Snort's ARP
 checks, Suricata's unknown-Ethertype events) are never combined: nothing ties

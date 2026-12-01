@@ -557,6 +557,62 @@ def test_without_header_values_stamps_over_100_microseconds_apart_are_different_
     assert len(document["packets"]) == 2
 
 
+def test_a_packet_sent_twice_pairs_with_the_copy_nearest_the_engines_usual_gap():
+    # Seen live (1 Dec 2026): the router sends its broadcasts twice, alike in
+    # every header, 35 µs apart. Snort alerted on both copies, Suricata on
+    # the first: 21 µs after Snort's first copy, 14 µs before its second.
+    # Suricata stamps a packet some tens of µs after Snort (the window's
+    # other packets: 40 and 50 µs), so its alert is on the first copy.
+    def snort(clock, pkt_num, ip_id):
+        return _snort_row(_snort_native(
+            pkt_gen="raw", timestamp=f"10/15-15:54:{clock}", pkt_num=pkt_num, ip_id=ip_id, tcp_seq=1000, tcp_ack=2000,
+        ))
+
+    def suricata(clock, ip_id):
+        return _suricata_row(_suricata_with_packet(_ethernet_tcp_packet(ip_id, 1000, 2000), clock=f"15:54:{clock}"))
+
+    document = _build([
+        snort("02.601003", 1, 4242), snort("02.601038", 2, 4242), suricata("02.601024", 4242),
+        snort("02.700000", 3, 5000), suricata("02.700040", 5000),
+        snort("02.800000", 4, 5001), suricata("02.800050", 5001),
+    ])
+
+    both = [packet for packet in document["packets"] if "snort" in packet and "suricata" in packet]
+    assert len(both) == 3
+    first, second = document["packets"][:2]
+    assert (first["snort"][0]["ids_output"]["pkt_num"], "suricata" in first) == (1, True)
+    assert (second["snort"][0]["ids_output"]["pkt_num"], "suricata" in second) == (2, False)
+
+
+def test_copies_of_a_packet_sent_twice_pair_in_the_order_both_engines_saw_them():
+    # Seen live: the router's SSDP searches, each sent twice, both engines
+    # alerting on both copies. The stamps vary more than the copies are
+    # apart, so the pair nearest the usual gap (45 µs here) is Snort's first
+    # copy with Suricata's second; pairs never cross, so first goes with
+    # first and second with second.
+    def snort(clock, pkt_num, ip_id):
+        return _snort_row(_snort_native(
+            pkt_gen="raw", timestamp=f"10/15-15:54:{clock}", pkt_num=pkt_num, ip_id=ip_id, tcp_seq=1000, tcp_ack=2000,
+        ))
+
+    def suricata(clock, ip_id, packets):
+        return _suricata_row(_suricata_native(
+            timestamp=f"2026-10-15T15:54:{clock}+0500", packet=_ethernet_tcp_packet(ip_id, 1000, 2000),
+            packet_info={"linktype": 1}, flow={"pkts_toserver": packets},
+        ))
+
+    document = _build([
+        snort("02.601003", 1, 4242), snort("02.601010", 2, 4242),
+        suricata("02.601024", 4242, 3), suricata("02.601040", 4242, 4),
+        snort("02.700000", 3, 5000), suricata("02.700040", 5000, 9),
+        snort("02.800000", 4, 5001), suricata("02.800050", 5001, 10),
+    ])
+
+    first, second = document["packets"][:2]
+    assert (first["snort"][0]["ids_output"]["pkt_num"], first["suricata"][0]["ids_output"]["flow"]["pkts_toserver"]) == (1, 3)
+    assert (second["snort"][0]["ids_output"]["pkt_num"], second["suricata"][0]["ids_output"]["flow"]["pkts_toserver"]) == (2, 4)
+
+
 def test_different_header_values_are_different_packets_even_when_close_in_time():
     # 3 µs apart with the same addresses, but another IP ID and sequence
     # number: the next packet of the burst.
