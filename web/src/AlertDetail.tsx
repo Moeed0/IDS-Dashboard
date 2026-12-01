@@ -1,11 +1,10 @@
 // One alert, whole, in a panel down the right side of the Alert Explorer:
-// the alert in easy words (EasyWords.ts), what the list cuts short, the other alerts on its packet, its rule (why it
+// what the list cuts short, the other alerts on its packet, its rule (why it
 // fired, its text and what is known about it) and the alert's record as its
 // own engine wrote it (GET /alerts/{id}).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SeverityCircles } from "./AlertExplorer";
 import { Who } from "./DeviceName";
-import { easyWords } from "./EasyWords";
 import { NAMES, ruleName, useApi, type AlertDetails, type AlertRow, type RawRecord } from "./api";
 import { stamp } from "./time";
 
@@ -188,12 +187,6 @@ export function AlertDetail({
       {error && <p className="error">{error}</p>}
       {alert && (
         <>
-          <section className="easy-words" aria-label="In easy words">
-            <h3>In easy words</h3>
-            {easyWords(data).map((sentence) => (
-              <p key={sentence}>{sentence}</p>
-            ))}
-          </section>
           <dl className="facts">
             <Fact name="Time">{stamp(alert.time_ms)} PKT</Fact>
             <Fact name="Engine">{NAMES[alert.engine] ?? alert.engine}</Fact>
