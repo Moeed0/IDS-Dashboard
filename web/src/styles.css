@@ -1426,3 +1426,25 @@ tr.ruled-off td {
   border: 1px solid var(--border);
   border-radius: 4px;
 }
+
+/* The alert in easy words, at the top of the alert panel. */
+.easy-words {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 6px;
+}
+
+.easy-words h3 {
+  margin: 0 0 6px;
+}
+
+.easy-words p {
+  margin: 0 0 4px;
+  line-height: 1.45;
+}
+
+.easy-words p:last-child {
+  margin-bottom: 0;
+}
