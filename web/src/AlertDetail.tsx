@@ -203,6 +203,14 @@ export function AlertDetail({
                 {alert.app} <span className="muted">as OpenAppID named it</span>
               </Fact>
             )}
+            {alert.lan && (
+              <Fact name="Traffic">
+                {alert.lan} <span className="muted">(LAN)</span>
+                <div className="muted">
+                  Stays in the lab: named by its port, protocol, or what its multicast or broadcast address is for.
+                </div>
+              </Fact>
+            )}
             {connection?.program && (
               <Fact name="Program">
                 {connection.program.name}{" "}

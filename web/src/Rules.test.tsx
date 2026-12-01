@@ -4,7 +4,8 @@ import { changeWords } from "./RulesOff";
 import type { ListedRule } from "./api";
 
 const rule = (gid: number, sid: number, rev: number | null): ListedRule => ({
-  engine: "snort", gid, sid, rev, message: null, protocol: null, classtype: null, severity: 3, builtin: false, on: true,
+  engine: "snort", gid, sid, rev, message: null, protocol: null, classtype: null, severity: 3, builtin: false,
+  category: null, cves: [], mitre: [], alerts: 0, on: true,
 });
 
 describe("listedRuleName", () => {

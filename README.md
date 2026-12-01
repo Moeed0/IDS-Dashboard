@@ -98,8 +98,13 @@ network interface (afpacket)
     tick.
 - **Rules:** every rule both engines load (about 123,000: Snort's and
   Suricata's rule files, and Snort's 663 built-in rules, such as 116:414),
-  a page of 100 or 1,000 at a time, with filters for the engine, protocol,
-  severity, on or off, and a search by message, SID or GID:SID. Each rule
+  a page of 100 or 1,000 at a time, with filters for the engine, category
+  (from the rule's name: ET MALWARE, MALWARE-CNC, BUILT-IN…), classtype,
+  protocol, severity, whether it names a CVE or a MITRE ATT&CK technique,
+  whether it has raised alerts, on or off, and a search by message, SID,
+  GID:SID, CVE or technique (T1071). Each rule shows how many stored
+  alerts it has raised (counted at most once a minute), and the list can be
+  sorted by them, the most first. Each rule
   is ticked while it is on: untick it and Apply in the bar at the bottom
   to turn it off, tick it again to turn it back on, the same way as the
   top rules' FP boxes (`ids-rules-off`). Each rule's severity is the
@@ -111,11 +116,11 @@ network interface (afpacket)
 - **Who each address is:** beside every address (the Alert Explorer, an
   alert's panel, the TLS Fingerprints page) its name, when something says
   who it is: a lab device's name given in the dashboard ("name it" or
-  "rename" beside a lab address; kept in the database, `device_names`),
-  what a multicast or broadcast address is for (mDNS, SSDP, IGMP), or the
-  network that owns an internet address, from iptoasn.com's list in the
-  threat-intel database (Google, Meta). Nothing is fetched from the
-  internet (`src/ids/device_names.py`).
+  "rename" beside a lab address; kept in the database, `device_names`), or
+  the network that owns an internet address, from iptoasn.com's list in the
+  threat-intel database (Google, Meta). What a multicast or broadcast
+  address is for is in the App / Traffic column instead. Nothing is fetched
+  from the internet (`src/ids/device_names.py`).
 - **Alert Explorer:** every stored alert, grouped by packet (each alert has
   a 7-character UID from its minute and its number in that minute, and a
   packet is named by its first alert's), newest first, with filters for the
@@ -401,10 +406,14 @@ malware), never what it sends. With `sudo deploy/apply-suricata-settings.sh`
   program and service of a Suricata alert's TLS or QUIC connection the
   same way, in its App / Traffic column ("Facebook", "AdGuard") and in its
   alert panel; with no names there, the column has the app Snort's
-  OpenAppID named, or else "Unidentified". Each name says in brackets what
-  named it: "(TLS)" the connection's own handshake, "(DNS)" the name the
-  device looked up, "(IP)" the server's address (probable) or "(App ID)"
-  OpenAppID. An alert with no TLS details of its own (a lone reset, a
+  OpenAppID named, or else, for traffic that stays in the lab, what it is
+  (by its port: DHCP, DNS, NetBIOS, SSDP (UPnP), WS-Discovery, mDNS…; by
+  its protocol: IGMP, ICMP; or by its multicast or broadcast address:
+  Broadcast, Multicast; else "Local traffic"), or else "Unidentified". The
+  first of these that names an alert is shown, so they never clash. Each
+  name says in brackets what named it: "(TLS)" the connection's own
+  handshake, "(DNS)" the name the device looked up, "(IP)" the server's
+  address (probable), "(App ID)" OpenAppID or "(LAN)" traffic in the lab. An alert with no TLS details of its own (a lone reset, a
   stream event, an IP rule) is named by the name its device looked up in
   DNS for the server, when the IDS saw that lookup: the collector keeps
   Suricata's DNS answers for this (`dns_answers`, `src/ids/dns_names.py`;

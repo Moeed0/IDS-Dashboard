@@ -324,8 +324,9 @@ def test_alert_list_pages_newest_first(tmp_path):
         "uid": "01M6000",
         "packet": "01M6000",
         "both": False,
-        # Who the end is: ff02::fb is mDNS (ids/device_names.py).
-        "dst_name": {"name": "mDNS", "kind": "special"},
+        # Traffic in the lab, named for the App / Traffic column
+        # (ids/device_names.py): to ff02::fb on 5353, mDNS.
+        "lan": "mDNS",
     }
     # "none" and "unknown" say nothing; an address without a port is alone.
     assert (snort["class"], snort["service"], snort["src"]) == (None, None, "192.168.50.122")

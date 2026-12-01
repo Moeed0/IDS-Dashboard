@@ -105,10 +105,12 @@ const MESSAGE: Column = {
 /** What the App / Traffic column says: the connection's names (its program
  * and the service of its site) with where they came from (TLS, DNS or the
  * server's IP), else the app OpenAppID named (Snort's alerts, "App ID"),
- * else "Unidentified". */
+ * else what traffic that stays in the lab is ("LAN"), else "Unidentified":
+ * the first that names it, so they never clash. */
 export function appTraffic(row: AlertRow): { text: string; source?: string; named: boolean } {
   if (row.names) return { text: row.names, source: row.names_source ?? "TLS", named: true };
   if (row.app) return { text: row.app, source: "App ID", named: true };
+  if (row.lan) return { text: row.lan, source: "LAN", named: true };
   return { text: "Unidentified", named: false };
 }
 
@@ -125,7 +127,9 @@ const APP: Column = {
   hint:
     "The app or service, and in brackets what named it: TLS (the connection's own handshake, Suricata's or Snort's), " +
     "DNS (the name the device looked up for the server), IP (the server's address: a site seen there in a TLS " +
-    "handshake, or who owns it; probable) or App ID (Snort's OpenAppID). Unidentified: nothing named it",
+    "handshake, or who owns it; probable), App ID (Snort's OpenAppID) or LAN (traffic that stays in the lab, by its " +
+    "port, protocol, or what its multicast or broadcast address is for). The first of these that names it is shown. " +
+    "Unidentified: nothing named it",
   tip: (row) => [appTrafficText(row), row.app && row.names ? `OpenAppID: ${row.app}` : ""].filter(Boolean).join(" · "),
   render: (row) => {
     const found = appTraffic(row);

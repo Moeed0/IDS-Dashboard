@@ -25,6 +25,10 @@ describe("appTraffic", () => {
     expect(appTraffic({ ...row(1, 1), service: "tls" })).toEqual({ text: "Unidentified", named: false });
     expect(appTrafficText({ ...row(1, 1), service: "dns" })).toBe("Unidentified");
     expect(appTrafficText(row(1, 1))).toBe("Unidentified");
+    // Traffic in the lab, when nothing before it names it.
+    expect(appTrafficText({ ...row(1, 1), lan: "SSDP (UPnP)" })).toBe("SSDP (UPnP) (LAN)");
+    expect(appTrafficText({ ...row(1, 1), engine: "snort", app: "IGMP", lan: "IGMP" })).toBe("IGMP (App ID)");
+    expect(appTrafficText({ ...row(1, 1), names: "YouTube", names_source: "DNS", lan: "DNS" })).toBe("YouTube (DNS)");
   });
 
   it("shows each engine as a badge with its name on hover", () => {

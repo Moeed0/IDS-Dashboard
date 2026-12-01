@@ -183,6 +183,9 @@ export interface AlertRow {
   /** The application OpenAppID named for the flow (Snort's alerts); null
    * when none. */
   app?: string | null;
+  /** What traffic that stays in the lab is ("SSDP (UPnP)", "IGMP",
+   * "Broadcast"), from its port, protocol or address; absent otherwise. */
+  lan?: string;
   src: string | null;
   dst: string | null;
   /** Its UID: 7 characters from its minute and its number in that minute,
@@ -482,11 +485,11 @@ export async function fetchSelection(params: Params): Promise<{ filename: string
   return { filename, text: await response.text() };
 }
 
-/** Who an address is: a lab device's given name, what a multicast or
- * broadcast address is for, or the network that owns an internet address. */
+/** Who an address is: a lab device's given name, or the network that owns
+ * an internet address. */
 export interface DeviceName {
   name: string;
-  kind: "given" | "special" | "owner";
+  kind: "given" | "owner";
 }
 
 /** The address alone, from "address:port", "[IPv6]:port" or an address. */
@@ -498,6 +501,8 @@ export function bareAddress(endpoint: string | null | undefined): string {
 
 /** Whether an address is on a private network (a lab device), which can be named. */
 export function isPrivateAddress(address: string): boolean {
+  // A network's broadcast address (x.x.x.255) is no device.
+  if (/^\d+\.\d+\.\d+\.255$/.test(address)) return false;
   return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fe80:|fd|fc)/i.test(address);
 }
 
@@ -545,6 +550,13 @@ export interface ListedRule {
   severity: number;
   /** One of Snort's built-in rules (its decoders' and inspectors'). */
   builtin: boolean;
+  /** From the start of its name: "ET MALWARE", "MALWARE-CNC", "BUILT-IN". */
+  category: string | null;
+  /** The CVEs and MITRE ATT&CK techniques it names. */
+  cves: string[];
+  mitre: string[];
+  /** How many stored alerts it has raised. */
+  alerts: number;
   /** Not turned off from the dashboard. */
   on: boolean;
 }
@@ -563,6 +575,11 @@ export interface RuleListPage {
   off_count: number;
   protocols: { name: string; count: number }[];
   severities: { severity: number; count: number }[];
+  categories: { name: string; count: number }[];
+  classtypes: { name: string; count: number }[];
+  /** How many rules name a CVE, a MITRE technique; have raised alerts or not. */
+  linked_counts: { cve: number; mitre: number };
+  fired_counts: { yes: number; no: number };
   rows: ListedRule[];
 }
 

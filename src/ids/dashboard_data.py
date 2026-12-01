@@ -41,7 +41,7 @@ from ids.combined_detections import (
 )
 from ids.config import KNOWN_ENGINES
 from ids.ids_config import read_network_variables
-from ids.device_names import given_names, names_of
+from ids.device_names import given_names, lan_traffic, names_of
 from ids.dns_names import lookups as dns_lookups, names_by_dns
 from ids.snort_tls import checked, details, on_flow
 from ids.tls_check import compared
@@ -708,7 +708,8 @@ def _listed(
 ) -> dict[str, Any]:
     """One alert as the lists show it, from its _LISTED columns, its
     packet's UID and whether both engines alerted on that packet; with the
-    name of each end (``who``, ids/device_names.py) when it has one."""
+    name of each end (``who``, ids/device_names.py) when it has one, and
+    ``lan`` for traffic that stays in the lab (device_names.lan_traffic)."""
     (
         record_id, engine, event_ts_utc, gid, sid, rev, message, classification,
         severity, protocol, service, src_addr, src_port, dst_addr, dst_port, uid, app,
@@ -729,6 +730,9 @@ def _listed(
         "service": _known(service),
         # The application OpenAppID named (Snort's alerts); None when none.
         "app": _known(app),
+        # What traffic that stays in the lab is ("SSDP (UPnP)", "IGMP"),
+        # for the App / Traffic column when nothing else names it.
+        **({"lan": lan} if (lan := lan_traffic(protocol, src_addr, src_port, dst_addr, dst_port)) else {}),
         "src": _endpoint(src_addr, src_port),
         "dst": _endpoint(dst_addr, dst_port),
         "uid": uid_text(uid),

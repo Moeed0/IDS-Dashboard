@@ -1381,8 +1381,7 @@ tr.ruled-off td {
   font-weight: 600;
 }
 
-.who.owner,
-.who.special {
+.who.owner {
   color: var(--muted);
   font-weight: 400;
 }
@@ -1408,4 +1407,22 @@ tr.ruled-off td {
 
 .rule-list td.message {
   white-space: nowrap;
+}
+
+.rule-list th.alerts,
+.rule-list td.alerts {
+  width: 1px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A CVE or MITRE technique the rule names, after its message. */
+.rule-list .rule-id {
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
 }

@@ -3,14 +3,17 @@
 - The lab's devices: the names given to them (``device_names``, set from the
   dashboard or with ``set_name``), such as "Archer C6 router" for
   192.168.50.1.
-- Multicast and broadcast addresses: what they are for, such as "mDNS" for
-  224.0.0.251 or "SSDP (UPnP)" for 239.255.255.250.
 - Internet addresses: the network that owns them, from iptoasn.com's list
   in the threat-intel database (tls_fingerprints.Intel.owner), such as
   "Google" or "Meta". That is who runs the server, not necessarily the app.
 
 Nothing is fetched from the internet. An address with none of these has no
 name.
+
+Traffic that stays in the lab (``lan_traffic``) is named in the App /
+Traffic column instead of beside its addresses: by its well-known port
+("DHCP", "SSDP (UPnP)", "NetBIOS"), its protocol ("IGMP"), or what its
+multicast or broadcast address is for ("mDNS", "Broadcast").
 """
 
 from __future__ import annotations
@@ -54,6 +57,25 @@ SPECIAL = {
     "ff02::1:2": "DHCPv6 (multicast)",
     "ff02::1:3": "LLMNR",
 }
+# What the well-known ports of traffic in a network are for.
+LAN_PORTS = {
+    53: "DNS",
+    67: "DHCP",
+    68: "DHCP",
+    123: "NTP",
+    137: "NetBIOS",
+    138: "NetBIOS",
+    139: "NetBIOS",
+    445: "SMB",
+    546: "DHCPv6",
+    547: "DHCPv6",
+    1900: "SSDP (UPnP)",
+    3702: "WS-Discovery",
+    5353: "mDNS",
+    5355: "LLMNR",
+}
+# Protocols named by themselves, whatever their address.
+LAN_PROTOCOLS = {"igmp": "IGMP", "icmp": "ICMP", "ipv6-icmp": "ICMPv6", "icmpv6": "ICMPv6"}
 
 
 def create_tables(conn: sqlite3.Connection) -> None:
@@ -111,22 +133,61 @@ def set_name(db_path: Path | str, address: Any, name: str | None, note: str | No
         conn.commit()
 
 
+def _special(found: str) -> str | None:
+    """What a multicast or broadcast address is for."""
+    if found in SPECIAL:
+        return SPECIAL[found]
+    address = ipaddress.ip_address(found)
+    if address.is_multicast:
+        return "Multicast"
+    if address.version == 4 and found.endswith(".255") and address.is_private:
+        return "Broadcast (this network)"
+    return None
+
+
+def _local(found: str) -> bool:
+    """An address that stays in the network: private, link-local,
+    multicast, broadcast or none yet."""
+    address = ipaddress.ip_address(found)
+    return (
+        address.is_private or address.is_link_local or address.is_multicast or address.is_unspecified
+        or found == "255.255.255.255"
+    )
+
+
+def lan_traffic(protocol: Any, src: Any, src_port: Any, dst: Any, dst_port: Any) -> str | None:
+    """What traffic that stays in the lab is, for the App / Traffic column:
+    its protocol when that names it (IGMP, ICMP), else its well-known port
+    (the destination's, then the source's), else what its multicast or
+    broadcast address is for, else "Local traffic"; None when either end is
+    on the internet."""
+    source, destination = _address(src), _address(dst)
+    if source is None or destination is None or not (_local(source) and _local(destination)):
+        return None
+    named = LAN_PROTOCOLS.get(str(protocol or "").strip().lower())
+    if named:
+        return named
+    for port in (dst_port, src_port):
+        try:
+            if int(port) in LAN_PORTS:
+                return LAN_PORTS[int(port)]
+        except (TypeError, ValueError):
+            continue
+    return _special(destination) or _special(source) or "Local traffic"
+
+
 def name_of(value: Any, given: Mapping[str, Mapping[str, Any]], intel: Any = None) -> dict[str, str] | None:
     """Who an address is: {name, kind}, ``kind`` "given" (a lab device's
-    name), "special" (multicast or broadcast) or "owner" (the network that
-    owns an internet address); None when nothing names it."""
+    name) or "owner" (the network that owns an internet address); None when
+    nothing names it (a multicast or broadcast address's use is in the App /
+    Traffic column, ``lan_traffic``)."""
     found = _address(value)
     if found is None:
         return None
     if found in given:
         return {"name": given[found]["name"], "kind": "given"}
-    if found in SPECIAL:
-        return {"name": SPECIAL[found], "kind": "special"}
-    address = ipaddress.ip_address(found)
-    if address.is_multicast:
-        return {"name": "Multicast", "kind": "special"}
-    if address.version == 4 and found.endswith(".255") and address.is_private:
-        return {"name": "Broadcast (this network)", "kind": "special"}
+    if _local(found):
+        return None
     owner = intel.owner(found) if intel is not None else None
     if owner and owner.get("name"):
         return {"name": str(owner["name"]), "kind": "owner"}

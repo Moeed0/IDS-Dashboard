@@ -113,7 +113,7 @@ Until 5 November 2026 the rule counts and the engines' files were in
 | `GET /alerts?<filters>&page=&page_size=` | `alerts(db_path, filters=AlertFilter(…), …, intel_db=…)` | One page of alerts, newest first; a Suricata alert on a TLS or QUIC connection has `names`, its program and the service of its site in a few words, each name once ("Chromium Browser · Youtube"; the site when its service is unknown); any other alert (either engine) on a TLS connection Snort's extractor recorded (`snort_tls`) has the service of that connection's site, for sure; any other whose device looked up its server in DNS has the service of the name it looked up (`dns_answers`, `src/ids/dns_names.py`); any other to or from an address a TLS handshake went to has the service of the sites seen there ("Instagram"), and failing that the owner of its first public address ("Zenlayer network"). `names_source` says which: `"TLS"` (the connection's own handshake, Suricata's or Snort's), `"DNS"` or `"IP"` (by address: probable) |
 | `GET /alerts/values` | `filter_values(db_path)` | The protocols, classes, services and apps the filters offer |
 | `GET /alerts/{id}` | `alert_detail(db_path, id)` | One alert, whole, for the side panel |
-| `GET /rules?engine=&protocol=&severity=&state=on\|off&search=&page=&page_size=` | `rule_page(rule_list, off, …)` (`src/ids/rule_list.py`) | The Rules page: one page (`page_size` up to 1,000) of every rule this machine's engines load, by engine, GID and SID, each `{engine, gid, sid, rev, message, protocol, classtype, severity, builtin, on}` (`on`: not in the rules-off list); `search` matches the message, or a SID or GID:SID. With `total`, `pages`, `rules` (all of them), `off_count`, and `protocols` (`{name, count}`) and `severities` (`{severity, count}`) left by the other filters, for the filter lists. `{enabled: false}` without a rule index. Ticking uses `/rules-off/apply`, ticked meaning on |
+| `GET /rules?engine=&category=&classtype=&protocol=&severity=&linked=cve\|mitre&fired=yes\|no&state=on\|off&search=&sort=rule\|alerts&page=&page_size=` | `rule_page(rule_list, off, …)` (`src/ids/rule_list.py`) | The Rules page: one page (`page_size` up to 1,000) of every rule this machine's engines load, by engine, GID and SID (or the most alerts first, `sort=alerts`), each `{engine, gid, sid, rev, message, protocol, classtype, severity, builtin, category, cves, mitre, alerts, on}` (`category` from the start of the name, such as "ET MALWARE" or "MALWARE-CNC"; `cves` and `mitre` the ids it names; `alerts` how many stored alerts it raised, counted at most once a minute; `on`: not in the rules-off list); `linked` keeps the rules naming a CVE or a MITRE technique, `fired` those that have raised alerts or not; `search` matches the message, a SID or GID:SID, a CVE or a MITRE technique (T1071 also finds T1071.001). With `total`, `pages`, `rules` (all of them), `off_count`, and `protocols`, `categories`, `classtypes` (`{name, count}`), `severities` (`{severity, count}`), `linked_counts` (`{cve, mitre}`) and `fired_counts` (`{yes, no}`) left by the other filters, for the filter lists. `{enabled: false}` without a rule index. Ticking uses `/rules-off/apply`, ticked meaning on |
 | `GET /rule-pairs` | `rule_pairs(db_path)` | The last hour's rules both engines fired on one packet, for the Alert Explorer |
 | `GET /tls-fingerprints` | `ids.tls_fingerprints.fingerprint_list(db_path, intel_db)` | Every device's TLS client fingerprints (JA4, or `ja3:<hash>`), the newest first: connections, first and last seen, sites (SNI), JA3s, JA3Ss, ALPNs, the app it was named with `scripts/tls_fingerprints.py --label`, and on how many devices; `known_app` (`{name, source, malware}`: the program the threat-intel database knows it as, null when it doesn't) and `services` (its sites under the service each belongs to, each service once, a site two services list under the one already there, the sites of no known service last with a null `name`), for the TLS Fingerprints page. The page has no column of its own for the program: its "Names and sites" column gives the program first (the given name, or else the known one with its source) when one is known, then each service with its sites. The device has its name beside it, when it has one |
 | `POST /tls-fingerprints/label?fingerprint=…&app=…&note=…` | `ids.tls_fingerprints.set_label` | Names the program a fingerprint is (an empty `app` takes the name away): `{"saved": true}`, or 400 with the reason |
@@ -466,8 +466,7 @@ each one left out takes every alert:
   two lists side by side line up: a message too long for its column ends in
   "…" and shows whole on hover. Each row's `src_name` and `dst_name`
   (`{name, kind}`, when something names the address: `kind` "given" for a
-  lab device's name, "special" for a multicast or broadcast address's use,
-  "owner" for the network that owns an internet address) stand beside its
+  lab device's name, "owner" for the network that owns an internet address) stand beside its
   source and destination, a given name in bold; the alert panel and the TLS
   Fingerprints page (`device_name`) show them too, with "name it" or
   "rename" beside a lab address: `POST /devices/name?address=&name=&note=`
@@ -477,7 +476,10 @@ each one left out takes every alert:
   source, destination, App / Traffic and message. App / Traffic is the
   alert's `names` in a tag (an encrypted connection's program and service)
   with its `names_source` in brackets ("YouTube (DNS)"), else its OpenAppID
-  `app` with "(App ID)", else "Unidentified". The table is 13px, a size below
+  `app` with "(App ID)", else its `lan` with "(LAN)" (what traffic that
+  stays in the lab is, by its port, protocol, or multicast or broadcast
+  address: "SSDP (UPnP)", "IGMP", "Broadcast"; absent for traffic to or
+  from the internet), else "Unidentified". The table is 13px, a size below
   the rest; a heading's right edge drags to resize its column (a longer
   value then ends in "…"), double-clicked for its own width again, and the
   widths are kept in that browser.

@@ -1,4 +1,6 @@
-// Every rule both engines load (GET /rules), a page at a time: ticked while
+// Every rule both engines load (GET /rules), a page at a time, chosen by
+// category, classtype, protocol, severity, what it names (a CVE or MITRE
+// technique), whether it has raised alerts and whether it is on: ticked while
 // it is on. Untick a rule and press Apply to turn it off in its engine; tick
 // it again to turn it back on (ids/rule_list.py, ids/rules_off.py).
 import { useEffect, useState } from "react";
@@ -15,8 +17,68 @@ export function listedRuleName(rule: ListedRule): string {
   return [rule.gid, rule.sid, rule.rev].filter((part) => part !== null).join(":");
 }
 
-type Filters = { engine: string; protocol: string; severity: string; state: string; search: string; page_size: number };
-const NO_FILTERS: Filters = { engine: "", protocol: "", severity: "", state: "", search: "", page_size: PAGE_SIZES[0] };
+type Filters = {
+  engine: string;
+  category: string;
+  classtype: string;
+  protocol: string;
+  severity: string;
+  linked: string;
+  fired: string;
+  state: string;
+  search: string;
+  sort: string;
+  page_size: number;
+};
+const NO_FILTERS: Filters = {
+  engine: "",
+  category: "",
+  classtype: "",
+  protocol: "",
+  severity: "",
+  linked: "",
+  fired: "",
+  state: "",
+  search: "",
+  sort: "",
+  page_size: PAGE_SIZES[0],
+};
+
+/** A filter's list: each choice with how many rules the other filters leave
+ * it, and the chosen one even when they leave it none. */
+function Counted({
+  label,
+  any,
+  value,
+  items,
+  onChoose,
+}: {
+  label: string;
+  any: string;
+  value: string;
+  items: { name: string; count: number }[] | undefined;
+  onChoose: (value: string) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(event) => onChoose(event.target.value)}>
+        <option value="">{any}</option>
+        {value && !items?.some((item) => item.name === value) && <option value={value}>{value}</option>}
+        {items?.map((item) => (
+          <option key={item.name} value={item.name}>
+            {`${item.name} (${count(item.count)})`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** What a rule names: its CVEs and MITRE techniques, for its tooltip. */
+function named(rule: ListedRule): string {
+  return [rule.message, rule.classtype, ...(rule.cves ?? []), ...(rule.mitre ?? [])].filter(Boolean).join(" · ");
+}
 
 function RuleRow({ rule, ticking }: { rule: ListedRule; ticking: Ticking }) {
   const key = { engine: rule.engine, gid: rule.gid, sid: rule.sid };
@@ -56,13 +118,21 @@ function RuleRow({ rule, ticking }: { rule: ListedRule; ticking: Ticking }) {
         {rule.protocol}
         {rule.builtin && <span className="muted"> built-in</span>}
       </td>
-      <td className="message" title={[rule.message, rule.classtype].filter(Boolean).join(" · ")}>
+      <td className="alerts" title={rule.alerts ? `${count(rule.alerts)} stored alerts` : "No stored alerts"}>
+        {rule.alerts ? count(rule.alerts) : <span className="muted">–</span>}
+      </td>
+      <td className="message" title={named(rule)}>
         {change ? (
           <span className="off-state waiting">{CHANGE_WORDS[String(change.off)]}</span>
         ) : (
           state && <span className={`off-state ${state}`}>{OFF_WORDS[state]}</span>
         )}
         {rule.message}
+        {[...(rule.cves ?? []), ...(rule.mitre ?? [])].map((id) => (
+          <span key={id} className="rule-id">
+            {id}
+          </span>
+        ))}
       </td>
     </tr>
   );
@@ -89,10 +159,15 @@ export function Rules({ options, onUnauthorized }: { options: Options; onUnautho
     "/rules",
     {
       engine: filters.engine || undefined,
+      category: filters.category || undefined,
+      classtype: filters.classtype || undefined,
       protocol: filters.protocol || undefined,
       severity: filters.severity || undefined,
+      linked: filters.linked || undefined,
+      fired: filters.fired || undefined,
       state: filters.state || undefined,
       search: filters.search || undefined,
+      sort: filters.sort || undefined,
       page,
       page_size: filters.page_size,
       saved: filters.state ? savedAt : undefined,
@@ -126,20 +201,27 @@ export function Rules({ options, onUnauthorized }: { options: Options; onUnautho
             </select>
           </label>
         )}
-        <label>
-          Protocol
-          <select value={filters.protocol} onChange={(event) => choose({ protocol: event.target.value })}>
-            <option value="">Any protocol</option>
-            {filters.protocol && !data?.protocols.some((item) => item.name === filters.protocol) && (
-              <option value={filters.protocol}>{filters.protocol}</option>
-            )}
-            {data?.protocols.map((item) => (
-              <option key={item.name} value={item.name}>
-                {`${item.name} (${count(item.count)})`}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Counted
+          label="Category"
+          any="Any category"
+          value={filters.category}
+          items={data?.categories}
+          onChoose={(category) => choose({ category })}
+        />
+        <Counted
+          label="Classtype"
+          any="Any classtype"
+          value={filters.classtype}
+          items={data?.classtypes}
+          onChoose={(classtype) => choose({ classtype })}
+        />
+        <Counted
+          label="Protocol"
+          any="Any protocol"
+          value={filters.protocol}
+          items={data?.protocols}
+          onChoose={(protocol) => choose({ protocol })}
+        />
         <label>
           Severity
           <select value={filters.severity} onChange={(event) => choose({ severity: event.target.value })}>
@@ -149,6 +231,24 @@ export function Rules({ options, onUnauthorized }: { options: Options; onUnautho
                 {`${item.severity}: ${SEVERITY_WORDS[item.severity] ?? ""} (${count(item.count)})`}
               </option>
             ))}
+          </select>
+        </label>
+        <label>
+          Names
+          <select value={filters.linked} onChange={(event) => choose({ linked: event.target.value })}>
+            <option value="">Anything</option>
+            <option value="cve">{`A CVE${data?.linked_counts ? ` (${count(data.linked_counts.cve)})` : ""}`}</option>
+            <option value="mitre">
+              {`A MITRE technique${data?.linked_counts ? ` (${count(data.linked_counts.mitre)})` : ""}`}
+            </option>
+          </select>
+        </label>
+        <label>
+          Alerts
+          <select value={filters.fired} onChange={(event) => choose({ fired: event.target.value })}>
+            <option value="">Raised or not</option>
+            <option value="yes">{`Raised alerts${data?.fired_counts ? ` (${count(data.fired_counts.yes)})` : ""}`}</option>
+            <option value="no">{`None yet${data?.fired_counts ? ` (${count(data.fired_counts.no)})` : ""}`}</option>
           </select>
         </label>
         <label>
@@ -164,9 +264,16 @@ export function Rules({ options, onUnauthorized }: { options: Options; onUnautho
           <input
             type="search"
             value={typed}
-            placeholder="Message, SID or GID:SID"
+            placeholder="Message, SID, GID:SID, CVE or T-number"
             onChange={(event) => setTyped(event.target.value)}
           />
+        </label>
+        <label>
+          Sort
+          <select value={filters.sort} onChange={(event) => choose({ sort: event.target.value })}>
+            <option value="">By rule</option>
+            <option value="alerts">Most alerts</option>
+          </select>
         </label>
         <label>
           Per page
@@ -234,6 +341,9 @@ export function Rules({ options, onUnauthorized }: { options: Options; onUnautho
                       Severity
                     </th>
                     <th className="protocol">Protocol</th>
+                    <th className="alerts" title="How many stored alerts it has raised">
+                      Alerts
+                    </th>
                     <th>Message</th>
                   </tr>
                 </thead>

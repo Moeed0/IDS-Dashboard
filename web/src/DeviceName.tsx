@@ -1,12 +1,12 @@
-// Who an address is, beside it: a lab device's given name, what a multicast
-// or broadcast address is for, or the network that owns an internet address
-// (ids/device_names.py). A lab device can be named, or renamed, from here.
+// Who an address is, beside it: a lab device's given name, or the network
+// that owns an internet address (ids/device_names.py). A lab device can be
+// named, or renamed, from here. What a multicast or broadcast address is for
+// is in the App / Traffic column instead.
 import { useState } from "react";
 import { bareAddress, errorText, isPrivateAddress, nameDevice, type DeviceName } from "./api";
 
 const KIND_WORDS: Record<DeviceName["kind"], string> = {
   given: "named in the lab",
-  special: "what this address is for",
   owner: "the network that owns this address (not necessarily the app)",
 };
 
@@ -31,7 +31,7 @@ export function Who({ endpoint, who }: { endpoint: string | null; who?: DeviceNa
   const [named, setNamed] = useState<DeviceName | null | undefined>(undefined);
   const [error, setError] = useState("");
   const shown = named === undefined ? who : named;
-  const canName = isPrivateAddress(address) && shown?.kind !== "special";
+  const canName = isPrivateAddress(address);
   const rename = () => {
     const name = window.prompt(`Name for ${address} (empty takes the name away)`, shown?.kind === "given" ? shown.name : "");
     if (name === null) return;

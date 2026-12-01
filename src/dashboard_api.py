@@ -83,7 +83,10 @@ from ids.offline_intelligence import DEFAULT_DB_PATH as INTEL_DB
 from ids.rules_off import listing as rules_off_listing
 from ids.rules_off import apply_changes as apply_rules_off
 from ids.rules_off import rules as rules_turned_off
-from ids.rule_list import STATES as RULE_STATES, ensure as ensure_rule_list, rule_page
+from ids.rule_list import (
+    FIRED as RULE_FIRED, LINKS as RULE_LINKS, SORTS as RULE_SORTS, STATES as RULE_STATES, alert_counts as rule_alert_counts,
+    ensure as ensure_rule_list, rule_page,
+)
 from ids.build_rule_index import DB_FILE as RULE_INDEX
 from ids.test_alert import result_path
 from ids.tls_fingerprints import fingerprint_list, set_label
@@ -106,6 +109,8 @@ TOKEN_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 SEND_TIMEOUT_SECONDS = 60
 # The filter choices change slowly: read them from the database this often.
 FILTER_VALUES_SECONDS = 300
+# How long the Rules page's alert counts are kept before counting again.
+RULE_ALERTS_SECONDS = 60
 
 
 def post_file(url: str, body: bytes, headers: Mapping[str, str]) -> tuple[int, str]:
@@ -566,20 +571,32 @@ def create_app(
             raise BadRequest(str(exc)) from None
         return JSONResponse({"enabled": True, **rules_off_listing(rules_off_file, rules_off_status or "/nonexistent")})
 
+    # How many alerts each rule has raised, and when that was counted.
+    alerts_cache: dict[str, Any] = {}
+
+    def rule_alerts() -> dict[tuple[str, int, int], int]:
+        if time.monotonic() - alerts_cache.get("read", -RULE_ALERTS_SECONDS) >= RULE_ALERTS_SECONDS:
+            alerts_cache.update(counts=rule_alert_counts(db_path), read=time.monotonic())
+        return alerts_cache["counts"]
+
+    def choice(request: Request, name: str, allowed: Sequence[str]) -> str | None:
+        value = request.query_params.get(name) or None
+        if value is not None and value not in allowed:
+            raise BadRequest(f"{name} must be one of {', '.join(allowed)}")
+        return value
+
     def rule_list_screen(request: Request) -> Response:
         """One page of every rule both engines load, chosen by ``engine``,
-        ``protocol``, ``severity``, ``state`` (on or off) and ``search``,
-        each saying whether it is on (ids/rule_list.py)."""
+        ``protocol``, ``severity``, ``category``, ``classtype``, ``linked``
+        (cve or mitre), ``fired`` (yes or no), ``state`` (on or off) and
+        ``search``, sorted by ``sort`` (rule or alerts), each saying whether
+        it is on and how many alerts it has raised (ids/rule_list.py)."""
         if rule_index is None or rule_list is None:
             return JSONResponse({"enabled": False, "rows": []})
         if not ensure_rule_list(rule_index, rule_list, {name: ids_sources[name]["config_file"] for name in ids_sources}):
             return JSONResponse({"enabled": False, "rows": [], "error": "the rule index isn't built yet"})
-        engine = request.query_params.get("engine") or None
-        if engine is not None and engine not in engines:
-            raise BadRequest(f"engine must be one of {', '.join(engines)}")
-        state = request.query_params.get("state") or None
-        if state is not None and state not in RULE_STATES:
-            raise BadRequest(f"state must be one of {', '.join(RULE_STATES)}")
+        engine = choice(request, "engine", engines)
+        state = choice(request, "state", RULE_STATES)
         found = rule_page(
             rule_list,
             rules_turned_off(rules_off_file) if rules_off_file is not None else [],
@@ -587,8 +604,14 @@ def create_app(
             engine=engine,
             protocol=request.query_params.get("protocol") or None,
             severity=_int_param(request, "severity", minimum=1, maximum=4),
+            category=request.query_params.get("category") or None,
+            classtype=request.query_params.get("classtype") or None,
+            linked=choice(request, "linked", RULE_LINKS),
+            fired=choice(request, "fired", RULE_FIRED),
             state=state,
             search=request.query_params.get("search") or None,
+            sort=choice(request, "sort", RULE_SORTS),
+            alerts=rule_alerts(),
             page=_int_param(request, "page", default=1, minimum=1),
             page_size=_int_param(request, "page_size", default=100, minimum=1, maximum=1000),
         )
