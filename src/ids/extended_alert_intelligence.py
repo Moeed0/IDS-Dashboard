@@ -1398,6 +1398,46 @@ _RULE_BUFFER_LABELS = {
     "dns.query": "DNS query",
     "dns_query": "DNS query",
     "tls.sni": "TLS SNI",
+    "tls_sni": "TLS SNI",
+    "http.host": "HTTP Host header",
+    "http_host": "HTTP Host header",
+    "http.header_names": "HTTP header names",
+    "http.content_type": "HTTP Content-Type header",
+    "http.content_len": "HTTP Content-Length header",
+    "http.response_body": "HTTP response body",
+    "http_raw_body": "raw HTTP body",
+    "http.request_line": "HTTP request line",
+    "http.response_line": "HTTP response line",
+    "http.request_header": "HTTP request header",
+    "http.response_header": "HTTP response header",
+    "http.start": "HTTP request line and headers",
+    "http.connection": "HTTP Connection header",
+    "http.accept": "HTTP Accept header",
+    "http.accept_enc": "HTTP Accept-Encoding header",
+    "http.accept_lang": "HTTP Accept-Language header",
+    "http.referer": "HTTP Referer header",
+    "http.server": "HTTP Server header",
+    "http.location": "HTTP Location header",
+    "http.protocol": "HTTP protocol",
+    "http_raw_cookie": "raw HTTP cookie",
+    "tls.cert_subject": "TLS certificate subject",
+    "tls.cert_issuer": "TLS certificate issuer",
+    "tls.cert_serial": "TLS certificate serial number",
+    "tls.cert_fingerprint": "TLS certificate fingerprint",
+    "tls.certs": "TLS certificates",
+    "tls.random": "TLS random value",
+    "ja3_hash": "JA3 hash",
+    "ja3.hash": "JA3 hash",
+    "ja3s.hash": "JA3S hash",
+    "ja4.hash": "JA4 fingerprint",
+    "quic.sni": "QUIC SNI",
+    "base64_data": "base64-decoded data",
+    "dce_stub_data": "DCE/RPC stub data",
+    "dcerpc.stub_data": "DCE/RPC stub data",
+    "sip_header": "SIP headers",
+    "sip_body": "SIP body",
+    "raw_data": "raw data",
+    "tcp.hdr": "TCP header",
 }
 
 _RULE_OPTION_RE = re.compile(
@@ -1565,6 +1605,12 @@ def _named_list_words(items: list[str], last: str = "and") -> str:
 def _stream_size(value: str) -> str:
     """stream_size:server,>,100: bytes one side has sent so far."""
     parts = [part.strip() for part in value.split(",")]
+    # Snort 3 writes the test first and the side last: "<16000,to_client".
+    if len(parts) == 2:
+        side = {"to_client": "server", "to_server": "client"}.get(parts[1], parts[1])
+        test = re.match(r"\s*(<=|>=|!=|<|>|=)?\s*(\d+)", parts[0])
+        if test:
+            parts = [side, test.group(1) or "=", test.group(2)]
     if len(parts) != 3:
         return f"the stream size test {value} holds"
     side, operator, number = parts
@@ -1625,6 +1671,115 @@ def _decode_rule_content(value: str) -> str:
     return _HEX_BLOCK_RE.sub(replace, value)
 
 
+# Where a content must be: its first N bytes, from byte N, N bytes after the
+# previous match, within N bytes of it.
+_POSITIONS = ("depth", "offset", "distance", "within")
+# How many checks the sentence lists before "further condition(s)".
+_LISTED_CONDITIONS = 8
+_BYTE_OPERATORS = {
+    "<": "less than", ">": "more than", "=": "equal to", "<=": "at most", ">=": "at least",
+}
+_TLS_STATES = {
+    "client_hello": "Client Hello", "server_hello": "Server Hello",
+    "client_keyx": "client key exchange", "server_keyx": "server key exchange", "unknown": "an unknown message",
+}
+
+
+def _number(value: str) -> str:
+    """A rule's number, or a value it read earlier (byte_extract's name)."""
+    value = value.strip()
+    return value if re.fullmatch(r"-?(?:\d+|0x[0-9a-fA-F]+)", value) else f"`{value}` (a value the rule read earlier)"
+
+
+def _bytes(number: str) -> str:
+    return f"{_number(number)} byte" + ("" if number.strip() == "1" else "s")
+
+
+def _after(offset: str) -> str:
+    """Where a relative check reads: N bytes after the previous match."""
+    offset = offset.strip()
+    if offset == "0":
+        return "right after the previous match"
+    if offset.startswith("-"):
+        return f"{_bytes(offset[1:])} before the end of the previous match"
+    return f"{_bytes(offset)} after the previous match"
+
+
+def _position_words(position: Mapping[str, str]) -> str:
+    """A content's place in words, as Snort and Suricata search: offset and
+    depth from the start of the data, distance and within from the end of
+    the previous match ("within 1 byte, 3 bytes after the previous
+    match")."""
+    words = []
+    offset, depth = position.get("offset"), position.get("depth")
+    if offset and depth:
+        words.append(f"within {_bytes(depth)} from offset {offset}")
+    elif depth:
+        words.append("as its first byte" if depth.strip() == "1" else f"within its first {_bytes(depth)}")
+    elif offset:
+        words.append(f"from offset {offset} on")
+    distance, within = position.get("distance"), position.get("within")
+    if distance and within:
+        words.append(f"within {_bytes(within)}, {_after(distance)}")
+    elif within:
+        words.append(f"within {_bytes(within)} after the previous match")
+    elif distance:
+        words.append("anywhere after the previous match" if distance.strip() == "0"
+                     else f"at least {_bytes(distance)} after the previous match")
+    return ", ".join(words)
+
+
+def _byte_check(name: str, value: str) -> str:
+    """byte_test, byte_jump and isdataat in words, from the rule's own
+    numbers."""
+    parts = [part.strip() for part in value.split(",")]
+    relative = "relative" in parts
+    if name == "isdataat":
+        negated = parts[0].startswith("!")
+        number = parts[0].lstrip("!").strip()
+        if relative:
+            return f"there is {'no ' if negated else ''}data {_after(number)}"
+        if not number.isdigit():
+            return (f"the inspected data is at most {_bytes(number)} long" if negated
+                    else f"there is data at offset {_number(number)}")
+        return (f"the inspected data is at most {number} bytes long" if negated
+                else f"the inspected data is at least {int(number) + 1} bytes long")
+    count = parts[0] if parts else "?"
+    plural = count != "1"
+    offset = parts[3] if name == "byte_test" and len(parts) > 3 else parts[1] if len(parts) > 1 else "0"
+    where = _after(offset) if relative else f"at offset {_number(offset)}"
+    read = (f"the {count} bytes" if plural else "the byte") + f" {where}"
+    if name == "byte_jump":
+        return f"{read}, read as a length, give where the next check starts"
+    if len(parts) < 4:
+        return f"the byte test {value} holds"
+    operator, number = parts[1], parts[2]
+    negated = operator.startswith("!")
+    operator = operator.lstrip("!").strip() or "="
+    read += ", written as text and" if "string" in parts else ","
+    read += " read as a number,"
+    if operator == "&":
+        verb = ("do not have" if plural else "does not have") if negated else ("have" if plural else "has")
+        shown = f"{number} (0x{int(number):x})" if number.isdigit() else number
+        return f"{read} {verb} the bits of {shown} set"
+    if operator == "^":
+        return f"{read} XOR {number} is {'zero' if negated else 'not zero'}"
+    verb = ("are" if plural else "is") + (" not" if negated else "")
+    return f"{read} {verb} {_BYTE_OPERATORS.get(operator, operator)} {_number(number)}"
+
+
+def _rule_option(rule_text: Any, wanted: str) -> str:
+    """The value of one option in a rule's text ("flow", "service")."""
+    text = str(rule_text or "")
+    start, end = text.find("("), text.rfind(")")
+    if start < 0 or end <= start:
+        return ""
+    for match in _RULE_OPTION_RE.finditer(text[start + 1:end]):
+        if match.group(1).lower() == wanted:
+            return (match.group(2) or "").strip()
+    return ""
+
+
 def _rule_conditions(rule_text: Any) -> list[dict[str, Any]]:
     """Return the content/pcre conditions of a rule in evaluation order.
 
@@ -1665,7 +1820,28 @@ def _rule_conditions(rule_text: Any) -> list[dict[str, Any]]:
                 decoded = _decode_rule_content(pattern)
                 if decoded != pattern:
                     condition["decoded"] = decoded
+                # Snort 3 writes a content's place inside it: "depth 2".
+                position = {
+                    key: number
+                    for key, _, number in (part.partition(" ") for part in modifiers)
+                    if key in _POSITIONS and number.strip()
+                }
+                if position:
+                    condition["position"] = {key: number.strip() for key, number in position.items()}
             conditions.append(condition)
+            continue
+
+        # Suricata and Snort 2 write a content's place after it: "depth:2;".
+        if name in _POSITIONS and value and conditions and conditions[-1]["type"] == "content":
+            conditions[-1].setdefault("position", {})[name] = value
+            continue
+
+        if name in ("startswith", "endswith") and not value and conditions and conditions[-1]["type"] == "content":
+            conditions[-1].setdefault("position", {})[name] = "yes"
+            continue
+
+        if name in ("byte_test", "byte_jump", "isdataat") and value:
+            conditions.append({"type": name, "value": value, "buffer": buffer})
             continue
 
         # Snort 2 style content modifiers apply to the previous content.
@@ -1713,6 +1889,12 @@ def _rule_header_checks(rule_text: Any) -> list[str]:
             )
         elif name == "stream_size":
             numbers.append(_stream_size(value))
+        elif name == "ssl_state":
+            states = [_TLS_STATES.get(state.strip().lstrip("!"), state.strip()) for state in value.split("|")]
+            numbers.append(
+                ("the TLS handshake is not at a " if value.startswith("!") else "the TLS handshake is at a ")
+                + _named_list_words(states, "or") + " message"
+            )
         elif name in _ENGINE_EVENT_SOURCES:
             events.append(
                 f"Suricata's {_ENGINE_EVENT_SOURCES[name]} reports the "
@@ -1765,6 +1947,8 @@ def _describe_condition(condition: Mapping[str, Any]) -> str:
     """One content or pcre check, its pattern in words with no backslashes
     (bytes as 0x81), so that it reads the same in every JSON viewer; the
     rule text keeps the pattern as written."""
+    if condition.get("type") in ("byte_test", "byte_jump", "isdataat"):
+        return _byte_check(str(condition["type"]), str(condition.get("value") or ""))
     pattern = str(condition.get("pattern") or "")
     buffer = condition.get("buffer")
     negated = condition.get("negated")
@@ -1782,10 +1966,23 @@ def _describe_condition(condition: Mapping[str, Any]) -> str:
         return f"{where} {verb} the regular expression" + (
             f": {words}" if words else " in the rule text"
         )
-    verb = ("do not contain" if plural else "does not contain") if negated else (
-        "contain" if plural else "contains"
-    )
+    position = dict(condition.get("position") or {})
+    starts, ends = position.pop("startswith", None), position.pop("endswith", None)
+    if starts and ends:
+        verb = ("are not" if plural else "is not") if negated else ("are" if plural else "is")
+        verb += " exactly"
+    elif starts or ends:
+        word = "start with" if starts else "end with"
+        verb = (f"do not {word}" if plural else f"does not {word}") if negated else (
+            word if plural else word.replace("start", "starts").replace("end ", "ends ")
+        )
+    else:
+        verb = ("do not contain" if plural else "does not contain") if negated else (
+            "contain" if plural else "contains"
+        )
     text = f"{where} {verb} {words or 'the pattern in the rule text'}"
+    if position:
+        text += f" {_position_words(position)}"
     if condition.get("nocase"):
         text += " (case-insensitive)"
     return text
@@ -1796,8 +1993,9 @@ def _describe_rule_logic(
 ) -> str:
     """Describe what a rule inspects, using only the rule's own fields."""
     protocol = str(rule.get("protocol") or "").upper()
-    service = str(rule.get("service") or "")
-    flow = str(rule.get("flow") or "")
+    # From the rule's own text when the caller gives only that.
+    service = str(rule.get("service") or _rule_option(rule.get("rule_text"), "service"))
+    flow = str(rule.get("flow") or _rule_option(rule.get("rule_text"), "flow"))
     conditions = _rule_conditions(rule.get("rule_text"))
     patterns = [] if conditions else _content_patterns(rule)
 
@@ -1830,7 +2028,7 @@ def _describe_rule_logic(
     sentence += "."
 
     described = _rule_header_checks(rule.get("rule_text")) + [
-        _describe_condition(item) for item in conditions[:6]
+        _describe_condition(item) for item in conditions[:_LISTED_CONDITIONS]
     ]
     if described:
         # Semicolons between the checks: a pattern's words have commas.
@@ -1841,8 +2039,8 @@ def _describe_rule_logic(
             + described[-1]
             + "."
         )
-        if len(conditions) > 6:
-            sentence += f" The rule has {len(conditions) - 6} further condition(s)."
+        if len(conditions) > _LISTED_CONDITIONS:
+            sentence += f" The rule has {len(conditions) - _LISTED_CONDITIONS} further condition(s)."
     elif patterns:
         listed = "; ".join(read_content(pattern) or f"`{pattern}`" for pattern in patterns[:5])
         sentence += f" It looks for: {listed}."
@@ -1851,6 +2049,14 @@ def _describe_rule_logic(
     dns = dns_header_words(str(rule.get("rule_text") or ""))
     if dns:
         sentence += f" {dns}"
+
+    # A Snort shared-object rule: its text is a stub.
+    soid = _rule_option(rule.get("rule_text"), "soid")
+    if soid:
+        sentence += (
+            f" This is a compiled Snort rule (soid {soid}): its real checks are in compiled code "
+            "that Snort loads, not in this rule text, so the text shows only part of what it looks for."
+        )
 
     return sentence
 

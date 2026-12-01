@@ -137,7 +137,7 @@ def test_rule_logic_words_patterns_without_backslashes():
     text = _describe_rule_logic({"protocol": "ip", "rule_text": rule_text})
     assert text == (
         "The rule inspects IP traffic. It alerts only when the IP protocol is 2 (IGMP); "
-        "the inspected data contains the byte 0x11; the inspected data contains "
+        "the inspected data contains the byte 0x11 as its first byte; the inspected data contains "
         "`Host: x;y`; and the inspected data matches the regular expression in the rule text."
     )
     assert "\\" not in text
@@ -369,4 +369,97 @@ def test_rule_logic_words_excluded_ports_without_exclamation_marks() -> None:
         "The rule inspects UDP traffic. It alerts only when the source port is 1024 or "
         "higher, but not 1720, 1722, 2427 or 5060; the destination port is 1024 or higher, "
         "but not 1720, 1722, 2427 or 5060; and the payload size is more than 19 bytes."
+    )
+
+
+def test_rule_logic_words_byte_tests_positions_flow_and_compiled_rules() -> None:
+    # 1:59597, as Snort 3 loads it: positions inside each content, a byte
+    # test, isdataat, and its flow and service from the text alone.
+    rule_text = (
+        'alert tcp $EXTERNAL_NET any -> $HOME_NET 443 ( msg:"SERVER-OTHER WolfSSL PSK extension buffer '
+        'overflow attempt"; flow:to_server,established; isdataat:175; content:"|16 03|",depth 2; '
+        'content:"|01|",within 1,distance 3; content:"|00 33|",offset 44; byte_test:2,>,129,4,relative; '
+        'service:ssl; reference:cve,2019-11873; )'
+    )
+    assert _describe_rule_logic({"protocol": "tcp", "rule_text": rule_text}) == (
+        "The rule inspects TCP traffic for the ssl service sent to a server in an established session. "
+        "It alerts only when the destination port is 443; the inspected data is at least 176 bytes long; "
+        "the inspected data contains the bytes 0x16 0x03 within its first 2 bytes; the inspected data "
+        "contains the byte 0x01 within 1 byte, 3 bytes after the previous match; the inspected data "
+        "contains the bytes 0x00 0x33 from offset 44 on; and the 2 bytes 4 bytes after the previous "
+        "match, read as a number, are more than 129."
+    )
+    # 2009208: Suricata's positions after the content; a bit test.
+    rule_text = 'alert udp any any -> any any (msg:"x"; dsize:>19; byte_test:1, &, 16, 19;)'
+    assert _describe_rule_logic({"protocol": "udp", "rule_text": rule_text}).endswith(
+        "the payload size is more than 19 bytes; and the byte at offset 19, read as a number, "
+        "has the bits of 16 (0x10) set."
+    )
+    rule_text = (
+        'alert tcp any any -> any 80 (msg:"x"; content:"GET"; depth:3; content:"/admin"; distance:0; '
+        'isdataat:!10,relative; byte_jump:2,0,relative; byte_test:4,!>,1000,0,relative,string,dec;)'
+    )
+    assert _describe_rule_logic({"protocol": "tcp", "rule_text": rule_text}).endswith(
+        "the inspected data contains `GET` within its first 3 bytes; the inspected data contains "
+        "`/admin` anywhere after the previous match; there is no data 10 bytes after the previous "
+        "match; the 2 bytes right after the previous match, read as a length, give where the next "
+        "check starts; and the 4 bytes right after the previous match, written as text and read as a "
+        "number, are not more than 1000."
+    )
+    # 2026774: the TLS handshake state.
+    rule_text = (
+        'alert tls $HOME_NET any -> $EXTERNAL_NET 853 (msg:"x"; flow:established,to_server; '
+        'ssl_state:client_hello|server_hello|client_keyx|server_keyx;)'
+    )
+    assert _describe_rule_logic({"protocol": "tls", "rule_text": rule_text}).endswith(
+        "the TLS handshake is at a Client Hello, Server Hello, client key exchange or server key "
+        "exchange message."
+    )
+    # A compiled (shared-object) rule's text is a stub, and says so.
+    rule_text = (
+        'alert udp $EXTERNAL_NET any -> $HOME_NET 20002 ( msg:"POLICY-OTHER TRUFFLEHUNTER '
+        'TALOS-2025-2290 attack attempt"; soid:65537; reference:cve,2025-62673; )'
+    )
+    assert _describe_rule_logic({"protocol": "udp", "rule_text": rule_text}) == (
+        "The rule inspects UDP traffic. It alerts only when the destination port is 20002. This is a "
+        "compiled Snort rule (soid 65537): its real checks are in compiled code that Snort loads, not "
+        "in this rule text, so the text shows only part of what it looks for."
+    )
+
+
+def test_rule_logic_words_values_read_earlier_negative_offsets_and_snort_3_stream_size() -> None:
+    rule_text = (
+        'alert tcp any any -> any any (msg:"x"; flow:to_client,established; stream_size:<16000,to_client; '
+        'content:"|00 11|"; byte_jump:2,-17,relative; isdataat:IFDoffset,relative; isdataat:!length;)'
+    )
+    assert _describe_rule_logic({"protocol": "tcp", "rule_text": rule_text}).endswith(
+        "It alerts only when the server has sent less than 16000 bytes so far; the inspected data contains "
+        "the bytes 0x00 0x11; the 2 bytes 17 bytes before the end of the previous match, read as a length, "
+        "give where the next check starts; there is data `IFDoffset` (a value the rule read earlier) bytes "
+        "after the previous match; and the inspected data is at most `length` (a value the rule read "
+        "earlier) bytes long."
+    )
+
+
+def test_rule_logic_words_suricata_sticky_buffers_and_starts_and_ends() -> None:
+    # 2036220, as Suricata loads it.
+    rule_text = (
+        'alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"ET INFO Android Device Connectivity Check"; '
+        'flow:established,to_server; urilen:13; http.method; content:"GET"; http.uri; content:"/generate_204"; '
+        'fast_pattern; endswith; http.host; content:"connectivitycheck.gstatic.com"; http.accept_enc; '
+        'content:"gzip"; startswith; endswith; http.header_names; to_lowercase; content:!"|0d 0a|cache";)'
+    )
+    assert _describe_rule_logic({"protocol": "http", "rule_text": rule_text}).endswith(
+        "It alerts only when the URI is 13 bytes long; the HTTP method contains `GET`; the HTTP URI ends "
+        "with `/generate_204`; the HTTP Host header contains `connectivitycheck.gstatic.com`; the HTTP "
+        "Accept-Encoding header is exactly `gzip`; and the HTTP header names do not contain the bytes 0x0d "
+        "0x0a followed by `cache`."
+    )
+    rule_text = (
+        'alert tls any any -> any any (msg:"x"; content:"|16|"; startswith; tls.random; '
+        'content:"|44 4F 57 4E 47 52 44 01|"; endswith; http.uri; content:!".php"; endswith;)'
+    )
+    assert _describe_rule_logic({"protocol": "tls", "rule_text": rule_text}).endswith(
+        "It alerts only when the inspected data starts with the byte 0x16; the TLS random value ends with "
+        "the bytes 0x44 0x4f 0x57 0x4e 0x47 0x52 0x44 0x01; and the HTTP URI does not end with `.php`."
     )
