@@ -64,7 +64,7 @@ from ids.tls_fingerprints import fingerprints_in
 
 
 SCHEMA_ID = "ids.combined-detections"
-SCHEMA_VERSION = "14.3"
+SCHEMA_VERSION = "14.4"
 
 PKT = ZoneInfo("Asia/Karachi")
 
@@ -1390,9 +1390,11 @@ def _stated_rule_ids(name: str, rule_text: Any) -> dict[str, Any]:
 
 
 def _without_stated_rule_ids(engine: str, name: str, entry: Mapping[str, Any]) -> dict[str, Any]:
-    """The rule's entry without the IDS output fields its name and rule text
-    give (GID, SID, revision, message); Snort's ``rule`` field (gid:sid:rev)
-    goes with them."""
+    """The rule's entry without the IDS output fields its name gives (GID,
+    SID, revision); Snort's ``rule`` field (gid:sid:rev) goes with them. The
+    message stays (14.4), though the rule text says it too: every rule has
+    its message in its ``ids_output``, as the built-in rules (no rule text)
+    do, so a reader (or an LLM) finds it in one place."""
     output = _merged(_dict(entry.get("ids_output")))
     if engine == "snort" and "gid" in output and output.get("rule") == (
         f"{output['gid']}:{output.get('sid')}:{output.get('rev')}"
@@ -1400,7 +1402,7 @@ def _without_stated_rule_ids(engine: str, name: str, entry: Mapping[str, Any]) -
         del output["rule"]
     stated = _stated_rule_ids(name, entry.get("rule_text"))
     for field, path in _RULE_ID_PATHS[engine].items():
-        if stated[field] is not None and _get_path(output, path) == stated[field]:
+        if field != "msg" and stated[field] is not None and _get_path(output, path) == stated[field]:
             parent = output
             for key in path[:-1]:
                 parent = parent[key]

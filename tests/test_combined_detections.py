@@ -763,7 +763,7 @@ def test_alert_counts_leave_out_an_engine_that_raised_none():
         "schema", "schema_version", "generated_at", "window", "alerts", "ids_output",
         "rules", "packets",
     ]
-    assert document["schema_version"] == "14.3"
+    assert document["schema_version"] == "14.4"
     assert document["alerts"] == {"snort": 2, "suricata": 2}
     assert not {
         "classification", "guidance", "summary", "routine", "sessions",
@@ -1092,12 +1092,16 @@ def test_the_file_gives_rule_text_without_enrichment_rule_numbers_or_classtype()
         'http.header; content:"|28 29 20 7b|"; fast_pattern; content:"bash|20 2d|c";)'
     )}
     assert not {"cves", "attack_techniques"} & set(document)
-    # The message and revision the rule text gives are not repeated in the
-    # rule's IDS output; the alert's full output still rebuilds.
+    # The SID and revision the rule's name gives are not repeated in the
+    # rule's IDS output; its message is (14.4), so each rule has its message
+    # in one place, as the built-in rules do; the alert's full output still
+    # rebuilds.
     snort_output = document["rules"]["snort_signature:1:31978:5"]["ids_output"]
     suricata_output = document["rules"]["suricata_signature:1:2019232:7"]["ids_output"]["alert"]
-    assert not {"msg", "rev", "sid"} & set(snort_output)
-    assert not {"signature", "rev", "signature_id"} & set(suricata_output)
+    assert not {"rev", "sid"} & set(snort_output)
+    assert not {"rev", "signature_id"} & set(suricata_output)
+    assert snort_output["msg"] == "OS-OTHER Bash CGI environment variable injection attempt"
+    assert suricata_output["signature"] == "ET WEB_SERVER Possible CVE-2014-6271 Attempt in Headers"
     for packet, engine, entry, rule in _alerts(document):
         native = (_snort_native() if engine == "snort" else _suricata_native())
         assert _full_output(document, packet, engine, entry, rule) == native
