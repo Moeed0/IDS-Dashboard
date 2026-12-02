@@ -64,7 +64,7 @@ from ids.tls_fingerprints import fingerprints_in
 
 
 SCHEMA_ID = "ids.combined-detections"
-SCHEMA_VERSION = "14.4"
+SCHEMA_VERSION = "14.5"
 
 PKT = ZoneInfo("Asia/Karachi")
 
@@ -91,11 +91,13 @@ class _Kept:
         return "_Kept(" + json.dumps(self.value, sort_keys=True) + ")"
 
 
-# Suricata's field that holds a lossy text copy of the packet's payload, which
-# the rebuild derives from its raw ``packet`` when it says exactly the same.
-# An alert whose engine wrote none where the rebuild would derive one says so
-# with null (the only null the IDS output holds).
-_DERIVED_PAYLOAD_TEXT = "payload_printable"
+# Suricata's text copy of the packet's payload, kept as Suricata wrote it
+# (14.5) so that what the packet carried can be read without decoding its
+# raw ``packet``; never an engine-wide default.
+_PAYLOAD_TEXT = "payload_printable"
+# Snort's b64_data as text, which the file adds beside it (14.5): Snort
+# writes no text copy of its own. The rebuild takes it away.
+SNORT_TEXT = "b64_data_printable"
 
 _LINK_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 # One option of a Snort or Suricata rule ("name:value;" or "name;").
@@ -398,51 +400,6 @@ def _decode_header(data: bytes, linktype: Any) -> dict[str, int]:
     return header
 
 
-def _packet_payload(data: bytes, linktype: Any) -> bytes | None:
-    """The transport payload of a raw packet: after the TCP, UDP or ICMP
-    header, up to the IP length (an Ethernet frame's padding is not part of
-    it). None when the packet can't be read that far."""
-    offset = 0
-    if linktype == _LINKTYPE_ETHERNET:
-        offset = 14
-        ethertype = int.from_bytes(data[12:14], "big") if len(data) >= 14 else None
-        while ethertype in _VLAN_ETHERTYPES and len(data) >= offset + 4:
-            ethertype = int.from_bytes(data[offset + 2:offset + 4], "big")
-            offset += 4
-        if ethertype not in {0x0800, 0x86DD}:
-            return None
-    elif linktype not in _LINKTYPES_RAW_IP:
-        return None
-    if len(data) < offset + 20:
-        return None
-    version = data[offset] >> 4
-    if version == 4:
-        end = offset + int.from_bytes(data[offset + 2:offset + 4], "big")
-        protocol = data[offset + 9]
-        if int.from_bytes(data[offset + 6:offset + 8], "big") & 0x3FFF:
-            return None  # a fragment
-        offset += (data[offset] & 0x0F) * 4
-    elif version == 6 and len(data) >= offset + 40:
-        end = offset + 40 + int.from_bytes(data[offset + 4:offset + 6], "big")
-        protocol = data[offset + 6]
-        offset += 40
-        while protocol in _IPV6_EXTENSIONS and len(data) >= offset + 8:
-            protocol, offset = data[offset], offset + (data[offset + 1] + 1) * 8
-        if protocol == _IPV6_FRAGMENT:
-            return None
-    else:
-        return None
-    if end > len(data):
-        return None
-    if protocol == 6 and end >= offset + 20:
-        offset += (data[offset + 12] >> 4) * 4
-    elif protocol in {1, 17, 58} and end >= offset + 8:
-        offset += 8
-    else:
-        return None
-    return data[offset:end] if offset <= end else None
-
-
 def _packet_header(engine: str, native: Mapping[str, Any]) -> dict[str, int]:
     """Snort writes the header values itself (not for a reassembled TCP
     segment); Suricata writes the raw packet when eve's alert ``packet``
@@ -530,39 +487,57 @@ def engine_address(engine: str, address: Any) -> Any:
     return parsed.exploded if engine == "suricata" and parsed.version == 6 else str(parsed)
 
 
-def _packet_text(native: Mapping[str, Any]) -> str | None:
-    """Suricata's raw ``packet``'s payload as payload_printable text, or None
-    when there's no packet or it can't be read."""
-    packet = native.get("packet")
-    if not isinstance(packet, str) or not packet:
-        return None
-    try:
-        data = base64.b64decode(packet, validate=True)
-    except (ValueError, binascii.Error):
-        return None
-    payload = _packet_payload(data, _dict(native.get("packet_info")).get("linktype"))
-    if payload is None:
-        return None
-    return "".join(
-        chr(byte) if 32 <= byte < 127 or byte in (9, 10, 13) else "." for byte in payload
-    )
+def printable(data: bytes) -> str:
+    """Bytes as text the way Suricata writes payload_printable: printable
+    ASCII, tabs and line breaks kept, any other byte a dot."""
+    return "".join(chr(byte) if 32 <= byte < 127 or byte in (9, 10, 13) else "." for byte in data)
 
 
 def _without_derived(engine: str, output: dict[str, Any], time_us: int) -> dict[str, Any]:
-    """The output without the fields the rebuild derives exactly: the engine's
-    ``timestamp`` (from the alert's time) and Suricata's payload_printable
-    (from its raw packet). A field is left out only when the derived value is
-    the one the engine wrote."""
+    """The output without the engine's ``timestamp`` when the alert's time
+    gives exactly that."""
     if output.get("timestamp") == engine_time(engine, time_us):
         del output["timestamp"]
-    if engine == "suricata":
-        derived = _packet_text(output)
-        if derived:
-            if _DERIVED_PAYLOAD_TEXT not in output:
-                output[_DERIVED_PAYLOAD_TEXT] = _Kept(None)
-            elif output[_DERIVED_PAYLOAD_TEXT] == derived:
-                del output[_DERIVED_PAYLOAD_TEXT]
     return output
+
+
+def _snort_text(output: Any) -> Any:
+    """A Snort output with the text of its b64_data beside it."""
+    if not isinstance(output, dict) or not isinstance(output.get("b64_data"), str):
+        return output
+    try:
+        data = base64.b64decode(output["b64_data"], validate=True)
+    except (ValueError, binascii.Error):
+        return output
+    with_text: dict[str, Any] = {}
+    for key, value in output.items():
+        with_text[key] = value
+        if key == "b64_data":
+            with_text[SNORT_TEXT] = printable(data)
+    return with_text
+
+
+def _with_snort_text(document: dict[str, Any]) -> dict[str, Any]:
+    """Every part of the file that holds Snort's b64_data, with its text
+    beside it: the engine-wide part, a rule's, a flow's, a packet's and an
+    entry's."""
+    defaults = document.get("ids_output")
+    if isinstance(defaults, dict) and "snort" in defaults:
+        defaults["snort"] = _snort_text(defaults["snort"])
+    for name, rule in (document.get("rules") or {}).items():
+        if name.startswith("snort_") and isinstance(rule, dict) and "ids_output" in rule:
+            rule["ids_output"] = _snort_text(rule["ids_output"])
+    for flow in (document.get("flows") or {}).values():
+        if isinstance(flow, dict) and "snort" in flow:
+            flow["snort"] = _snort_text(flow["snort"])
+    for packet in document.get("packets") or []:
+        shared = packet.get("ids_output")
+        if isinstance(shared, dict) and "snort" in shared:
+            shared["snort"] = _snort_text(shared["snort"])
+        for entry in packet.get("snort") or []:
+            if "ids_output" in entry:
+                entry["ids_output"] = _snort_text(entry["ids_output"])
+    return document
 
 
 # Fields of the IDS output that describe the rule. Each is given once, in the
@@ -1436,9 +1411,9 @@ def _value_key(value: Any) -> str:
 
 def _not_defaulted(engine: str) -> set[tuple[str, ...]]:
     """What the engine-wide defaults never take: the rule's identity (its
-    name and rule text give it) and the fields derived from the alert's time
-    and raw packet."""
-    paths = set(_RULE_ID_PATHS[engine].values()) | {("timestamp",), (_DERIVED_PAYLOAD_TEXT,)}
+    name and rule text give it), the timestamp the alert's time gives, and
+    Suricata's payload text."""
+    paths = set(_RULE_ID_PATHS[engine].values()) | {("timestamp",), (_PAYLOAD_TEXT,)}
     if engine == "snort":
         paths.add(("rule",))
     return paths
@@ -1541,9 +1516,9 @@ def rebuild_ids_output(
     """One alert's whole IDS output from the file: its rule's part, its
     flow's part, its packet's shared part and its own part, then the fields
     its rule's name and rule text give and the fields that say what the
-    packet is, each in the engine's own spelling, and the fields derived
-    from the alert's time and Suricata's raw packet: exactly the record the
-    engine wrote."""
+    packet is, each in the engine's own spelling, and the timestamp the
+    alert's time gives, less the text the file adds beside Snort's
+    b64_data: exactly the record the engine wrote."""
     rule_entry = _dict(_dict(document.get("rules")).get(rule))
     flow = _dict(_dict(document.get("flows")).get(str(packet.get("flow"))))
     output = _merged(
@@ -1594,13 +1569,8 @@ def rebuild_ids_output(
     time_us = _parse_iso_us(entry.get("time") or packet.get("time"))
     if "timestamp" not in output and time_us is not None:
         output["timestamp"] = engine_time(engine, time_us)
-    if engine == "suricata":
-        if _DERIVED_PAYLOAD_TEXT not in output:
-            derived = _packet_text(output)
-            if derived:
-                output[_DERIVED_PAYLOAD_TEXT] = derived
-        elif output[_DERIVED_PAYLOAD_TEXT] is None:
-            del output[_DERIVED_PAYLOAD_TEXT]
+    if engine == "snort":
+        output.pop(SNORT_TEXT, None)
     return _severity_in_numbers(engine, output)
 
 
@@ -1967,7 +1937,7 @@ def build_combined_detections(
             for index, (number, packet) in enumerate(enumerate(packets, start=1))
         ],
     }
-    return _unwrap(prune_empty(document))
+    return _with_snort_text(_unwrap(prune_empty(document)))
 
 
 def _length_label(length: timedelta) -> str:

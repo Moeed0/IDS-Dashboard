@@ -763,7 +763,7 @@ def test_alert_counts_leave_out_an_engine_that_raised_none():
         "schema", "schema_version", "generated_at", "window", "alerts", "ids_output",
         "rules", "packets",
     ]
-    assert document["schema_version"] == "14.4"
+    assert document["schema_version"] == "14.5"
     assert document["alerts"] == {"snort": 2, "suricata": 2}
     assert not {
         "classification", "guidance", "summary", "routine", "sessions",
@@ -1729,9 +1729,41 @@ def test_what_different_alerts_on_one_packet_share_is_given_once_with_the_packet
 def test_snorts_payload_is_kept_as_it_wrote_it():
     from ids.combined_detections import ids_output
 
-    # b64_data is Snort's own field; no text copy of it is added.
+    # b64_data is Snort's own field, kept as Snort wrote it.
     output = ids_output("snort", {"msg": "x", "b64_data": "R0VUIC8="})
     assert output == {"msg": "x", "b64_data": "R0VUIC8="}
+
+
+def test_the_file_writes_snorts_payload_as_text_beside_it():
+    request = base64.b64encode(b"GET / HTTP/1.1\r\nHost: lab\r\n\x00\x01").decode()
+    binary = base64.b64encode(bytes([0x01, 0xF0, 0x00, 0x7F, 0x41])).decode()
+    rows = [
+        _snort_row(_snort_native(b64_data=request)),
+        _snort_row(
+            _snort_native(b64_data=binary, pkt_num=29746, timestamp="10/15-15:54:03.000000"),
+            event_ts_utc=1792061643000,
+        ),
+    ]
+
+    document = _build(rows)
+
+    texts = {
+        request: "GET / HTTP/1.1\r\nHost: lab\r\n..",
+        binary: "....A",
+    }
+    for data, text in texts.items():
+        assert _places(document, "snort", ("b64_data",), data) == 1
+        assert _places(document, "snort", ("b64_data_printable",), text) == 1
+    # Right after the Base64 it is the text of.
+    for _, _, entry, _ in _alerts(document, "snort"):
+        keys = list(entry["ids_output"])
+        assert keys[keys.index("b64_data") + 1] == "b64_data_printable"
+    # The rebuild takes the text away: the record Snort wrote.
+    rebuilt = sorted(
+        json.dumps(_full_output(document, packet, engine, entry, rule), sort_keys=True)
+        for packet, engine, entry, rule in _alerts(document)
+    )
+    assert rebuilt == sorted(json.dumps(json.loads(row["raw_json"]), sort_keys=True) for row in rows)
 
 
 def _ethernet_tcp_payload_packet(payload, padding=b""):
@@ -1746,7 +1778,7 @@ def _ethernet_tcp_payload_packet(payload, padding=b""):
     return base64.b64encode(bytes(12) + b"\x08\x00" + ip + tcp + payload + padding).decode()
 
 
-def test_suricatas_payload_text_is_derived_from_its_raw_packet():
+def test_suricatas_payload_text_is_kept_as_it_wrote_it():
     request = _suricata_native(
         packet=_ethernet_tcp_payload_packet(b"GET / HTTP/1.1\r\n\x00", padding=bytes(4)),
         packet_info={"linktype": 1},
@@ -1758,23 +1790,16 @@ def test_suricatas_payload_text_is_derived_from_its_raw_packet():
         timestamp="2026-10-15T15:54:02.690000+0500",
     )
     without_text.pop("payload_printable", None)
-    # Reassembled stream data: not the packet's own payload, so kept.
-    stream = _suricata_native(
-        packet=_ethernet_tcp_payload_packet(b"ab"), packet_info={"linktype": 1},
-        payload_printable="whole stream", timestamp="2026-10-15T15:54:02.695000+0500",
-    )
-    rows = [
-        _suricata_row(request),
-        _suricata_row(without_text, event_ts_utc=1792061642690),
-        _suricata_row(stream, event_ts_utc=1792061642695),
-    ]
+    rows = [_suricata_row(request), _suricata_row(without_text, event_ts_utc=1792061642690)]
 
     document = _build(rows)
 
+    # The text stays beside the raw packet, so it can be read without
+    # decoding it; none is made up where Suricata wrote none.
     entries = [entry for _, _, entry, _ in _alerts(document)]
-    assert "payload_printable" not in entries[0]["ids_output"]
-    assert entries[1]["ids_output"]["payload_printable"] is None
-    assert entries[2]["ids_output"]["payload_printable"] == "whole stream"
+    assert entries[0]["ids_output"]["payload_printable"] == "GET / HTTP/1.1\r\n."
+    assert "payload_printable" not in entries[1]["ids_output"]
+    assert "null" not in json.dumps(document)
     rebuilt = sorted(
         json.dumps(_full_output(document, packet, engine, entry, rule), sort_keys=True)
         for packet, engine, entry, rule in _alerts(document)

@@ -198,7 +198,7 @@ def test_the_combined_json_names_the_fingerprints_its_alerts_carry():
 
     document = build_combined_detections(rows, window_start=start, window_end=end, fingerprint_labels=named)
 
-    assert document["schema_version"] == "14.4"
+    assert document["schema_version"] == "14.5"
     assert document["tls_fingerprints"] == {
         CHROME_LIKE: {"app": "Chrome"},
         "ja3:284deaeae14ea5ddc96c5d7e59855422": {"app": "Python", "note": "a test script"},
