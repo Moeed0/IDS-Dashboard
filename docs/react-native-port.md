@@ -225,8 +225,8 @@ What the screen shows:
   the Alert Explorer's, with a bar behind each count in the engine's colour,
   as long as its share of the busiest rule's; a rule that fired with two
   revisions has a row for each. `rule` is the SID with a GID other than 1
-  first, as the combined export names rules. Each row starts with an FP
-  box: `GET /rules-off` gives `{enabled, rules, applied}`, the rules ticked
+  first, as the combined export names rules. Each row starts with a box,
+  ticked while the rule is on (untick to turn it off): `GET /rules-off` gives `{enabled, rules, applied}`, the rules ticked
   as false positives (`{engine, gid, sid, rule, message, added_ms}`) and
   how root's `ids-rules-off` last applied them (`{applied_ms, rules,
   engines: {snort, suricata: "reloaded" | "unchanged" | "error: …"},

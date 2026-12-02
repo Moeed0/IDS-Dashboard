@@ -133,8 +133,8 @@ function RuleTable({
         <thead>
           <tr>
             {canTick && (
-              <th className="tick" title="False positive: tick to turn the rule off in its engine, untick to turn it back on">
-                FP
+              <th className="tick" title="Ticked: on. Untick and Apply to turn it off">
+                On
               </th>
             )}
             <th className="rule" title="GID:SID:Rev">
@@ -150,7 +150,8 @@ function RuleTable({
             const known = gid !== null && sid !== null;
             const state = known && ticking.data ? offState({ engine, gid, sid }, ticking.data) : null;
             const change = known ? ticking.pending.get(ruleKey({ engine, gid, sid })) : undefined;
-            const ticked = known && ticking.shownOff({ engine, gid, sid });
+            // Ticked while on: as changed, else as saved.
+            const on = known && !ticking.shownOff({ engine, gid, sid });
             return (
             <tr key={`${rule.rule}:${rule.rev}`} className={state === "off" && !change ? "ruled-off" : undefined}>
               {canTick && (
@@ -158,11 +159,11 @@ function RuleTable({
                   {known && (
                     <input
                       type="checkbox"
-                      checked={ticked}
-                      title={change ? CHANGE_WORDS[String(change.off)] : state ? OFF_WORDS[state] : "False positive: turn this rule off"}
-                      aria-label={`False positive: turn ${ruleName(rule)} off`}
+                      checked={on}
+                      title={change ? CHANGE_WORDS[String(change.off)] : on ? "On: untick to turn it off" : "Off: tick to turn it back on"}
+                      aria-label={`${NAMES[engine]} ${ruleName(rule)} on`}
                       onChange={(event) =>
-                        ticking.toggle({ engine, gid, sid, message: rule.message, rule: `${gid}:${sid}` }, event.target.checked)
+                        ticking.toggle({ engine, gid, sid, message: rule.message, rule: `${gid}:${sid}` }, !event.target.checked)
                       }
                     />
                   )}
@@ -395,7 +396,7 @@ function RulesOffList({ ticking, onSearch }: { ticking: Ticking; onSearch: (text
   if (!shown.length) {
     return (
       <p className="muted">
-        Tick the FP box of each false-positive rule, then Apply to turn them off in their engines; untick and Apply to turn one back on.
+        Every rule is ticked while it is on. Untick a false-positive rule, then Apply to turn it off in its engine; tick it and Apply to turn it back on.
       </p>
     );
   }

@@ -86,9 +86,9 @@ network interface (afpacket)
   - the last hour's alerts, and the packets one or both engines alerted on;
   - the last 24 hours, or a live chart of the last 15 minutes, with the
     times the machine was off shaded;
-  - the top rules, each with an FP box: tick the false positives (and
-    untick, or "Turn back on" in the list of rules turned off below them,
-    the ones to bring back), then Apply in the bar at the bottom: the rules
+  - the top rules, each with a box ticked while the rule is on: untick the
+    false positives (and tick, or "Turn back on" in the list of rules
+    turned off below them, the ones to bring back), then Apply in the bar at the bottom: the rules
     are turned off or on in their engines within a minute or two, each
     engine reloading once for them all. Root's `ids-rules-off` does it, once
     `sudo deploy/install-rules-off.sh` has set it up: it suppresses the
@@ -107,7 +107,7 @@ network interface (afpacket)
   sorted by them, the most first. Each rule
   is ticked while it is on: untick it and Apply in the bar at the bottom
   to turn it off, tick it again to turn it back on, the same way as the
-  top rules' FP boxes (`ids-rules-off`). Each rule's severity is the
+  top rules' boxes (`ids-rules-off`). Each rule's severity is the
   engine's: its own priority, else its classtype's (Suricata's
   classification.config, Snort's snort_defaults.lua). The list is made
   from the rule index (`data/lab/rules/rule_list.db`, `src/ids/rule_list.py`)
