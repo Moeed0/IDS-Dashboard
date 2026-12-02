@@ -300,9 +300,15 @@ function useDebounced<T>(value: T, delayMs: number): T {
   return settled;
 }
 
-/** A rule clicked elsewhere, for the Rule filter, and when, so the same rule clicked again shows it again. */
+/** A rule clicked elsewhere, for the Rule filter, and when, so the same rule clicked again shows it again.
+ * From the Devices page it also gives the Source or Destination box (the
+ * other one emptied) and the time. */
 export interface SearchRequest {
   text: string;
+  source?: string;
+  destination?: string;
+  /** One of the time ranges, for the Time box. */
+  range?: string;
   at: number;
 }
 
@@ -348,6 +354,11 @@ export function AlertExplorer({
   useEffect(() => {
     if (searchRequest && searchRequest !== shown.current) {
       shown.current = searchRequest;
+      const { source, destination, range } = searchRequest;
+      if (source !== undefined || destination !== undefined) {
+        setFilters((current) => ({ ...current, source: source ?? "", destination: destination ?? "" }));
+      }
+      if (range !== undefined) setFilters((current) => ({ ...current, range }));
       showRule(searchRequest.text);
     }
   }, [searchRequest, showRule]);

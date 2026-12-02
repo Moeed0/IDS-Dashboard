@@ -113,6 +113,16 @@ network interface (afpacket)
   from the rule index (`data/lab/rules/rule_list.db`, `src/ids/rule_list.py`)
   whenever the index is newer, and keeps every rule on in the engines'
   config; only the dashboard turns one off.
+- **Devices:** one lab device on one page. Choose a device (each lab
+  address with alerts, a TLS fingerprint or a name, the most alerts first)
+  and the time (the last 5 minutes to 7 days), and see in boxes: its
+  alerts, from it and to it, by engine; its activity (its alerts over the
+  time, by engine); the addresses it talked to most; its apps (as Snort's
+  OpenAppID named its connections, and the programs and services its TLS
+  fingerprints name); its alerts by rule, how many from it and how many to
+  it, each count opening the Alert Explorer on those alerts (Rule, Source
+  or Destination and Time set); and the TLS fingerprints it used in that
+  time (`src/ids/devices.py`, `GET /device`).
 - **Who each address is:** beside every address (the Alert Explorer, an
   alert's panel, the TLS Fingerprints page) its name, when something says
   who it is: a lab device's name given in the dashboard ("name it" or

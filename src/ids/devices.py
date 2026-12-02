@@ -1,0 +1,297 @@
+"""One lab device on one page (GET /device): the devices to choose from,
+and for the one chosen, over the window, its alerts (each rule, how many
+were from it and to it), its activity (alerts per step, by engine, and
+the addresses it talked to most), its apps (as Snort's OpenAppID named its
+connections) and the TLS fingerprints it used (ids/tls_fingerprints.py).
+
+A device is a lab address: one that stays in the network (private or
+link-local), never a multicast or broadcast one. Everything is read from
+the stored alerts and fingerprints; nothing is fetched."""
+
+from __future__ import annotations
+
+import ipaddress
+import sqlite3
+from collections.abc import Sequence
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from ids.combined_detections import WINDOW_LENGTHS
+from ids.config import KNOWN_ENGINES
+from ids.device_names import given_names, names_of
+from ids.dashboard_data import rule_name
+from ids.tls_fingerprints import Intel, fingerprint_list
+from ids.uptime import off_during
+
+# A chart step for each window: the smallest of these that gives at most
+# CHART_POINTS steps (5 minutes: 10 s; 1 day: 30 min; 7 days: 3 h).
+CHART_STEPS_MS = tuple(
+    seconds * 1000
+    for seconds in (10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600)
+)
+CHART_POINTS = 60
+# How many rules, apps and addresses talked to are listed.
+RULES_SHOWN = 100
+APPS_SHOWN = 30
+PEERS_SHOWN = 10
+
+
+def is_device(value: Any) -> bool:
+    """A lab device's address: private or link-local, not multicast,
+    broadcast or unspecified."""
+    text = str(value or "").strip()
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    if address.is_multicast or address.is_unspecified or address.is_loopback:
+        return False
+    if address.version == 4 and (text.endswith(".255") or text == "255.255.255.255"):
+        return False
+    return address.is_private or address.is_link_local
+
+
+def _short(value: Any) -> str:
+    """An address in its short form (IPv6 is stored written out in full)."""
+    return str(ipaddress.ip_address(str(value).strip()))
+
+
+def _is_address(value: Any) -> bool:
+    try:
+        ipaddress.ip_address(str(value or "").strip())
+    except ValueError:
+        return False
+    return True
+
+
+def _spellings(address: str) -> dict[str, str]:
+    """The ways an address may be stored: short, and IPv6 written out."""
+    found = ipaddress.ip_address(address)
+    forms = dict.fromkeys([str(found), found.exploded])
+    return {f"address{index}": form for index, form in enumerate(forms)}
+
+
+def chart_step_ms(window_ms: int) -> int:
+    for step in CHART_STEPS_MS:
+        if window_ms / step <= CHART_POINTS:
+            return step
+    return CHART_STEPS_MS[-1]
+
+
+def _engine_list(engines: Sequence[str]) -> tuple[str, dict[str, Any]]:
+    names = {f"engine{index}": engine for index, engine in enumerate(engines)}
+    return f"engine IN ({', '.join(':' + name for name in names)})", names
+
+
+def _device_list(
+    conn: sqlite3.Connection, since_ms: int, engines: Sequence[str], fingerprinted: Sequence[str],
+    given: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """The lab devices with alerts in the window, a TLS fingerprint or a
+    name, the most alerts first."""
+    engine_sql, engine_names = _engine_list(engines)
+    alerts: dict[str, int] = {}
+    # Each side from its own index (address, engine, time), without
+    # reading the alerts.
+    for column in ("src_addr", "dst_addr"):
+        for address, count in conn.execute(
+            f"""
+            SELECT {column}, COUNT(*) FROM alerts
+            WHERE event_ts_utc >= :since AND {engine_sql}
+            GROUP BY {column}
+            """,
+            {"since": since_ms, **engine_names},
+        ):
+            if is_device(address):
+                key = _short(address)
+                alerts[key] = alerts.get(key, 0) + count
+    found = set(alerts) | {_short(address) for address in [*fingerprinted, *given] if is_device(address)}
+    who = names_of(found, given)
+    return sorted(
+        (
+            {"address": address, "alerts": alerts.get(address, 0)}
+            | ({"name": who[address]} if address in who else {})
+            for address in found
+        ),
+        key=lambda device: (-device["alerts"], _sort_key(device["address"])),
+    )
+
+
+def _sort_key(text: str) -> tuple[int, int]:
+    address = ipaddress.ip_address(text)
+    return address.version, int(address)
+
+
+def device_screen(
+    db_path: Path | str,
+    address: str = "",
+    *,
+    length: str,
+    now_ms: int,
+    engines: Sequence[str] = KNOWN_ENGINES,
+    intel_db: Path | str | None = None,
+    off_periods: Sequence[tuple[int, int]] = (),
+) -> dict[str, Any]:
+    """The lab devices (``devices``) and, when ``address`` is one, all
+    about it over the ``length`` before ``now_ms`` (``device``). ValueError
+    when ``address`` is not a lab device's address."""
+    address = address.strip()
+    if address:
+        try:
+            address = str(ipaddress.ip_address(address))
+        except ValueError:
+            raise ValueError("address must be a lab device's address, like 192.168.50.165") from None
+        if not is_device(address):
+            raise ValueError("address must be a lab device's address, like 192.168.50.165")
+    window_ms = int(WINDOW_LENGTHS[length].total_seconds() * 1000)
+    since_ms = now_ms - window_ms
+    fingerprints = fingerprint_list(db_path, intel_db)["fingerprints"]
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)) as conn:
+        given = given_names(conn)
+        devices = _device_list(conn, since_ms, engines, [row["device"] for row in fingerprints], given)
+        device = (
+            _device(conn, address, since_ms, now_ms, engines, given, intel_db, off_periods)
+            if address else None
+        )
+    if device is not None:
+        # The fingerprints it used in the window, the newest first.
+        device["fingerprints"] = [
+            row for row in fingerprints
+            if is_device(row["device"]) and _short(row["device"]) == address and (row["last_seen_ms"] or 0) >= since_ms
+        ]
+    return {
+        "length": length,
+        "start_ms": since_ms,
+        "end_ms": now_ms,
+        "devices": devices,
+        "device": device,
+    }
+
+
+def _device(
+    conn: sqlite3.Connection,
+    address: str,
+    since_ms: int,
+    now_ms: int,
+    engines: Sequence[str],
+    given: dict[str, Any],
+    intel_db: Path | str | None,
+    off_periods: Sequence[tuple[int, int]],
+) -> dict[str, Any]:
+    engine_sql, engine_names = _engine_list(engines)
+    # Its alerts: from it or to it (each from its address index).
+    spellings = _spellings(address)
+    stored = f"({', '.join(':' + name for name in spellings)})"
+    mine = f"""
+        FROM alerts
+        WHERE (src_addr IN {stored} OR dst_addr IN {stored})
+          AND event_ts_utc >= :since AND event_ts_utc <= :until AND {engine_sql}
+    """
+    values = {"since": since_ms, "until": now_ms, **spellings, **engine_names}
+
+    totals = {engine: {"alerts": 0, "from": 0, "to": 0} for engine in engines}
+    first_ms = last_ms = None
+    for engine, count, sent, received, first, last in conn.execute(
+        f"""
+        SELECT engine, COUNT(*), SUM(src_addr IN {stored}), SUM(dst_addr IN {stored}),
+               MIN(event_ts_utc), MAX(event_ts_utc)
+        {mine}
+        GROUP BY engine
+        """,
+        values,
+    ):
+        totals[engine] = {"alerts": count, "from": sent or 0, "to": received or 0}
+        first_ms = first if first_ms is None else min(first_ms, first)
+        last_ms = last if last_ms is None else max(last_ms, last)
+
+    rules = [
+        {
+            "engine": engine,
+            "rule": rule_name(gid, sid),
+            "gid": gid,
+            "sid": sid,
+            "rev": rev,
+            "message": str(message or "").strip(),
+            "alerts": count,
+            "from": sent or 0,
+            "to": received or 0,
+        }
+        for engine, gid, sid, rev, message, count, sent, received in conn.execute(
+            f"""
+            SELECT engine, gid, sid, rev, MAX(msg), COUNT(*) AS alerts,
+                   SUM(src_addr IN {stored}), SUM(dst_addr IN {stored})
+            {mine}
+            GROUP BY engine, gid, sid, rev
+            ORDER BY alerts DESC, engine, gid, sid, rev
+            LIMIT {RULES_SHOWN}
+            """,
+            values,
+        )
+    ]
+
+    step_ms = chart_step_ms(now_ms - since_ms)
+    start_ms = since_ms // step_ms * step_ms
+    per_step = {
+        (engine, step): count
+        for engine, step, count in conn.execute(
+            f"""
+            SELECT engine, event_ts_utc / :step * :step AS step_start, COUNT(*)
+            {mine}
+            GROUP BY engine, step_start
+            """,
+            {**values, "step": step_ms},
+        )
+    }
+    steps = range(start_ms, now_ms + 1, step_ms)
+
+    peers = conn.execute(
+        f"""
+        SELECT CASE WHEN src_addr IN {stored} THEN dst_addr ELSE src_addr END AS peer,
+               COUNT(*) AS alerts
+        {mine}
+        GROUP BY peer
+        ORDER BY alerts DESC, peer
+        LIMIT {PEERS_SHOWN}
+        """,
+        values,
+    ).fetchall()
+    # IPv6 in its short form, as the names are kept.
+    peers = [(_short(peer) if _is_address(peer) else peer, count) for peer, count in peers]
+
+    apps = conn.execute(
+        f"""
+        SELECT app, COUNT(*) AS alerts
+        {mine} AND app IS NOT NULL AND TRIM(app) != ''
+        GROUP BY app
+        ORDER BY alerts DESC, app
+        LIMIT {APPS_SHOWN}
+        """,
+        values,
+    ).fetchall()
+
+    intel = Intel(intel_db)
+    try:
+        who = names_of([address, *(peer for peer, _ in peers)], given, intel)
+    finally:
+        intel.close()
+
+    return {
+        "address": address,
+        **({"name": who[address]} if address in who else {}),
+        "totals": totals,
+        "first_ms": first_ms,
+        "last_ms": last_ms,
+        "rules": rules,
+        "chart": {
+            "start_ms": start_ms,
+            "step_ms": step_ms,
+            "alerts": {engine: [per_step.get((engine, step), 0) for step in steps] for engine in engines},
+            "off": off_during(list(off_periods), since_ms, now_ms),
+        },
+        "peers": [
+            {"address": peer, "alerts": count} | ({"name": who[peer]} if peer in who else {})
+            for peer, count in peers
+        ],
+        "apps": [{"name": str(app).strip(), "alerts": count} for app, count in apps],
+    }

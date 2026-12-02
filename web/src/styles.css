@@ -423,6 +423,7 @@ main {
 
 nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
@@ -1425,4 +1426,79 @@ tr.ruled-off td {
   color: var(--muted);
   border: 1px solid var(--border);
   border-radius: 4px;
+}
+
+/* Devices: one lab device's boxes, two side by side, the wide ones across. */
+.devices .section-head h2 {
+  margin-top: 0;
+}
+
+.devices .section-head select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.devices .section-head label {
+  max-width: 100%;
+}
+
+.device-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.device-boxes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.device-box {
+  min-width: 0;
+}
+
+.device-box.wide {
+  grid-column: 1 / -1;
+}
+
+.device-box h3 {
+  font-size: 15px;
+}
+
+.device-box h4 {
+  font-size: 13px;
+  margin: 10px 0 4px;
+}
+
+.device-box .box-links {
+  font-size: 13px;
+  font-weight: normal;
+}
+
+.device-apps {
+  margin: 0;
+  padding-left: 18px;
+  columns: 2;
+}
+
+.device-rules th.engine,
+.device-rules td.engine,
+.device-rules td.rule,
+.device-rules td.number {
+  width: 1px;
+  white-space: nowrap;
+}
+
+.device-rules td.message {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 0;
+}
+
+@media (max-width: 900px) {
+  .device-boxes {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

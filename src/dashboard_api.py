@@ -78,6 +78,7 @@ from ids.dashboard_data import (
     status,
 )
 from ids.device_names import given_names
+from ids.devices import device_screen
 from ids.device_names import set_name as set_device_name
 from ids.offline_intelligence import DEFAULT_DB_PATH as INTEL_DB
 from ids.rules_off import listing as rules_off_listing
@@ -548,6 +549,19 @@ def create_app(
             raise BadRequest(str(exc)) from None
         return JSONResponse({"saved": True})
 
+    def device_page(request: Request) -> Response:
+        """The lab devices, and all about the one at ``address`` over the
+        ``length`` (ids/devices.py)."""
+        try:
+            return JSONResponse(device_screen(
+                db_path, request.query_params.get("address", ""),
+                length=_length(request, "length", DEFAULT_TOP_RULES_LENGTH),
+                now_ms=int(time.time() * 1000), engines=engines, intel_db=intel_db,
+                off_periods=machine_off(),
+            ))
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from None
+
     def rules_off(request: Request) -> Response:
         """The rules ticked as false positives, and how the engines took them."""
         if rules_off_file is None:
@@ -669,6 +683,7 @@ def create_app(
         Route("/alerts/values", guarded(alert_values)),
         Route("/alerts/{alert_id:int}", guarded(alert_screen)),
         Route("/rule-pairs", guarded(rule_pair_list)),
+        Route("/device", guarded(device_page)),
         Route("/devices", guarded(device_names)),
         Route("/devices/name", guarded(device_name), methods=["POST"]),
         Route("/rules", guarded(rule_list_screen)),

@@ -61,6 +61,77 @@ function Breakable({ text }: { text: string }) {
   );
 }
 
+/** The fingerprints as a table, newest first; without the Device column on
+ * one device's page. */
+export function FingerprintTable({
+  rows,
+  now,
+  showDevice = true,
+}: {
+  rows: TlsFingerprint[];
+  now: number;
+  showDevice?: boolean;
+}) {
+  return (
+    <div className="table-wrap">
+      <table className="fingerprint-table">
+        <thead>
+          <tr>
+            {showDevice && <th>Device</th>}
+            <th>Fingerprint</th>
+            <th className="number">Connections</th>
+            <th>Names and sites</th>
+            <th>First seen</th>
+            <th>Last seen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const key = `${row.device} ${row.fingerprint}`;
+            // The JA3s, less the one the fingerprint already is.
+            const ja3 = row.ja3.filter((hash) => row.fingerprint !== `ja3:${hash}`);
+            return (
+              <tr key={key}>
+                {showDevice && (
+                  <td>
+                    <Who key={key} endpoint={row.device} who={row.device_name} />
+                  </td>
+                )}
+                <td className="mono">
+                  <Breakable text={row.fingerprint} />
+                  {ja3.length > 0 && (
+                    <div className="muted">
+                      JA3 {ja3[0]}
+                      {ja3.length > 1 && ` (+${ja3.length - 1})`}
+                    </div>
+                  )}
+                  <div className="muted">
+                    {row.protocols.join(", ").toUpperCase()}
+                    {row.alpn.length > 0 && ` · ${row.alpn[0]}`}
+                  </div>
+                </td>
+                <td className="number">
+                  {count(row.connections)}
+                  {(row.checked ?? 0) > 0 && (
+                    <div className="muted" title="Worked out again from the Client Hello in Suricata's saved packets: the same JA4">
+                      ✓ {count(row.checked ?? 0)} from the packets
+                    </div>
+                  )}
+                </td>
+                <td className="names">
+                  <Services row={row} />
+                </td>
+                <td>{clock(row.first_seen_ms, now)}</td>
+                <td>{clock(row.last_seen_ms, now)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function TlsFingerprints({ onUnauthorized }: { onUnauthorized: () => void }) {
   const { data, error } = useApi<{ fingerprints: TlsFingerprint[]; packet_only?: PacketOnlyFingerprint[] }>(
     "/tls-fingerprints",
@@ -115,62 +186,7 @@ export function TlsFingerprints({ onUnauthorized }: { onUnauthorized: () => void
           </select>
         </label>
       )}
-      {shown.length > 0 && (
-        <div className="table-wrap">
-          <table className="fingerprint-table">
-            <thead>
-              <tr>
-                <th>Device</th>
-                <th>Fingerprint</th>
-                <th className="number">Connections</th>
-                <th>Names and sites</th>
-                <th>First seen</th>
-                <th>Last seen</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((row) => {
-                const key = `${row.device} ${row.fingerprint}`;
-                // The JA3s, less the one the fingerprint already is.
-                const ja3 = row.ja3.filter((hash) => row.fingerprint !== `ja3:${hash}`);
-                return (
-                  <tr key={key}>
-                    <td>
-                      <Who key={key} endpoint={row.device} who={row.device_name} />
-                    </td>
-                    <td className="mono">
-                      <Breakable text={row.fingerprint} />
-                      {ja3.length > 0 && (
-                        <div className="muted">
-                          JA3 {ja3[0]}
-                          {ja3.length > 1 && ` (+${ja3.length - 1})`}
-                        </div>
-                      )}
-                      <div className="muted">
-                        {row.protocols.join(", ").toUpperCase()}
-                        {row.alpn.length > 0 && ` · ${row.alpn[0]}`}
-                      </div>
-                    </td>
-                    <td className="number">
-                      {count(row.connections)}
-                      {(row.checked ?? 0) > 0 && (
-                        <div className="muted" title="Worked out again from the Client Hello in Suricata's saved packets: the same JA4">
-                          ✓ {count(row.checked ?? 0)} from the packets
-                        </div>
-                      )}
-                    </td>
-                    <td className="names">
-                      <Services row={row} />
-                    </td>
-                    <td>{clock(row.first_seen_ms, now)}</td>
-                    <td>{clock(row.last_seen_ms, now)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {shown.length > 0 && <FingerprintTable rows={shown} now={now} />}
     </section>
   );
 }

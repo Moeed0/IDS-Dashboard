@@ -672,6 +672,54 @@ export interface TlsFingerprint {
   services: { name: string | null; sites: string[] }[];
 }
 
+/** A lab device the Devices page offers (/device), the most alerts first. */
+export interface DeviceChoice {
+  address: string;
+  /** Its alerts over the window, from it and to it. */
+  alerts: number;
+  name?: DeviceName;
+}
+
+/** A rule that alerted on a device: how many of its alerts were from the
+ * device and how many to it. */
+export interface DeviceRule {
+  engine: Engine;
+  rule: string;
+  gid: number | null;
+  sid: number | null;
+  rev: number | null;
+  message: string;
+  alerts: number;
+  from: number;
+  to: number;
+}
+
+/** All about one device over the window (/device?address=). */
+export interface DeviceData {
+  address: string;
+  name?: DeviceName;
+  totals: Partial<Record<Engine, { alerts: number; from: number; to: number }>>;
+  first_ms: number | null;
+  last_ms: number | null;
+  /** The most alerts first (at most 100). */
+  rules: DeviceRule[];
+  chart: { start_ms: number; step_ms: number; alerts: Partial<Record<Engine, number[]>>; off: OffPeriod[] };
+  /** The other ends of its alerts, the most first (at most 10). */
+  peers: { address: string; alerts: number; name?: DeviceName }[];
+  /** As Snort's OpenAppID named its connections, the most alerts first. */
+  apps: { name: string; alerts: number }[];
+  /** The TLS fingerprints it used in the window, the newest first. */
+  fingerprints: TlsFingerprint[];
+}
+
+export interface DevicePage {
+  length: string;
+  start_ms: number;
+  end_ms: number;
+  devices: DeviceChoice[];
+  device: DeviceData | null;
+}
+
 /** What useApi gives. */
 export interface Fetched<T> {
   data: T | null;
