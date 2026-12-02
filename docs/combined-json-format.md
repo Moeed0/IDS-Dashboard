@@ -1,4 +1,4 @@
-# Combined Snort + Suricata JSON (schema `ids.combined-detections` 14.5)
+# Combined Snort + Suricata JSON (schema `ids.combined-detections` 14.6)
 
 Built in the **Alert Explorer** from the alerts its filters choose ("Download
 JSON", or "Send" to the LLM PC), or by the API for a whole time window (5
@@ -39,7 +39,11 @@ What the packet carried is also given as text (14.5), so it can be read
 without decoding the Base64: Suricata's own `payload_printable` stays beside
 its raw `packet`, and Snort's `b64_data` has its text beside it in
 `b64_data_printable`, which the file adds (10.0 to 14.4 left Suricata's text
-out when its raw packet gave the same, and gave Snort's none).
+out when its raw packet gave the same, and gave Snort's none). A payload
+that is almost all binary, fewer than 1 byte in 10 printable, has no text:
+it would be only dots (14.6; such as the router's encrypted broadcasts to
+port 20002, 1% printable, and pings). A DNS answer, its names 11% or more
+of it, keeps its text.
 
 Each alert's whole record can be put back together exactly from these parts
 (see The IDS output in parts). The file is indented with two spaces (9.2), so
@@ -231,23 +235,33 @@ together:
    `IPv6-ICMP`. Such a field is left out when it says exactly what the
    packet does in that spelling; a value that differs stays, such as Snort's
    `proto: "IP"` for IGMP;
-8. what the alert's time says (10.0): `timestamp` — the entry's `time` (or
-   the packet's) in the engine's own format, in local time (PKT): Snort
-   `MM/DD-HH:MM:SS.ffffff` (`11/17-13:38:07.235708`), Suricata ISO 8601
-   with a `+0500` offset. It is left out only when it is exactly the one
-   the engine wrote; otherwise it stays.
+8. what the alert's time and Suricata's raw packet say:
+   - `timestamp` (10.0) — the entry's `time` (or the packet's) in the
+     engine's own format, in local time (PKT): Snort
+     `MM/DD-HH:MM:SS.ffffff` (`11/17-13:38:07.235708`), Suricata ISO 8601
+     with a `+0500` offset;
+   - Suricata's `payload_printable` of a payload that is almost all binary
+     (14.6) — the payload of its raw `packet` (after the TCP, UDP or ICMP
+     header, up to the IP length) as text: printable ASCII, tabs and line
+     breaks kept, any other byte a dot. When Suricata wrote none for such a
+     payload, the entry says `"payload_printable": null`, which the rebuild
+     removes.
+
+   Each is left out only when the derived value is exactly the one the
+   engine wrote; otherwise it stays, such as Suricata's text of reassembled
+   stream data, which is not the packet's own payload.
 
 The file adds one field the engines don't write: `b64_data_printable`, right
 after Snort's `b64_data` wherever that is (14.5): its bytes as text, the way
-Suricata writes `payload_printable` (printable ASCII, tabs and line breaks
-kept, any other byte a dot). The rebuild takes it away.
+Suricata writes `payload_printable`, unless they are almost all binary
+(14.6). The rebuild takes it away.
 
 Parts 1 to 5 never hold the same field twice. So they are merged key by key
 (inside `alert` and `flow` too). `ids.combined_detections.rebuild_ids_output`
 does this; the tests and a check on the live data (the newest 3,000 alerts
 on 18 Nov 2026, with 13.0) rebuild each alert's record exactly as the engine
-wrote it. The IDS output has no `null` (14.5; until 14.4 Suricata's
-`payload_printable` was null where Suricata wrote none).
+wrote it. The IDS output has no `null` but Suricata's `payload_printable`
+one (part 8).
 
 ## Rules
 
@@ -441,9 +455,10 @@ Suricata's raw `packet`, in Base64, and Suricata's `payload_printable` and
 (on since 12 November 2026), kept as Suricata wrote them. Snort's
 `b64_data` has its bytes as text beside it in `b64_data_printable`, which the
 file adds (14.5), so an LLM reads what the packet carried without decoding
-Base64. 9.3 to 9.4 wrote Snort's `b64_data` as text instead of Base64; 10.0
-to 14.4 kept only the Base64, and left Suricata's `payload_printable` out
-when its raw packet gave the same text.
+Base64. Neither is written for a payload that is almost all binary (14.6).
+9.3 to 9.4 wrote Snort's `b64_data` as text instead of Base64; 10.0 to 14.4
+kept only the Base64, and left Suricata's `payload_printable` out when its
+raw packet gave the same text.
 
 Also kept: Snort's `app_id`, the application its OpenAppID detectors named
 for the flow (`"IGMP"`, `"ICMP for IPv6"`, `"UPnP"`, `"NetBIOS-ns"` ...; on

@@ -64,7 +64,7 @@ from ids.tls_fingerprints import fingerprints_in
 
 
 SCHEMA_ID = "ids.combined-detections"
-SCHEMA_VERSION = "14.5"
+SCHEMA_VERSION = "14.6"
 
 PKT = ZoneInfo("Asia/Karachi")
 
@@ -93,11 +93,19 @@ class _Kept:
 
 # Suricata's text copy of the packet's payload, kept as Suricata wrote it
 # (14.5) so that what the packet carried can be read without decoding its
-# raw ``packet``; never an engine-wide default.
+# raw ``packet``; left out when the payload is almost all binary (14.6), as
+# the rebuild derives it from the raw packet then. Never an engine-wide
+# default.
 _PAYLOAD_TEXT = "payload_printable"
 # Snort's b64_data as text, which the file adds beside it (14.5): Snort
-# writes no text copy of its own. The rebuild takes it away.
+# writes no text copy of its own. None when the data is almost all binary
+# (14.6). The rebuild takes it away.
 SNORT_TEXT = "b64_data_printable"
+# A payload is almost all binary, and its text only dots, when fewer than
+# this share of its bytes are printable (14.6): the router's encrypted
+# broadcasts (1%), pings (0%). A DNS answer (12% and up) keeps its names.
+MOSTLY_BINARY = 0.10
+_PRINTABLE = frozenset(range(32, 127)) | {9, 10, 13}
 
 _LINK_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 # One option of a Snort or Suricata rule ("name:value;" or "name;").
@@ -400,6 +408,51 @@ def _decode_header(data: bytes, linktype: Any) -> dict[str, int]:
     return header
 
 
+def _packet_payload(data: bytes, linktype: Any) -> bytes | None:
+    """The transport payload of a raw packet: after the TCP, UDP or ICMP
+    header, up to the IP length (an Ethernet frame's padding is not part of
+    it). None when the packet can't be read that far."""
+    offset = 0
+    if linktype == _LINKTYPE_ETHERNET:
+        offset = 14
+        ethertype = int.from_bytes(data[12:14], "big") if len(data) >= 14 else None
+        while ethertype in _VLAN_ETHERTYPES and len(data) >= offset + 4:
+            ethertype = int.from_bytes(data[offset + 2:offset + 4], "big")
+            offset += 4
+        if ethertype not in {0x0800, 0x86DD}:
+            return None
+    elif linktype not in _LINKTYPES_RAW_IP:
+        return None
+    if len(data) < offset + 20:
+        return None
+    version = data[offset] >> 4
+    if version == 4:
+        end = offset + int.from_bytes(data[offset + 2:offset + 4], "big")
+        protocol = data[offset + 9]
+        if int.from_bytes(data[offset + 6:offset + 8], "big") & 0x3FFF:
+            return None  # a fragment
+        offset += (data[offset] & 0x0F) * 4
+    elif version == 6 and len(data) >= offset + 40:
+        end = offset + 40 + int.from_bytes(data[offset + 4:offset + 6], "big")
+        protocol = data[offset + 6]
+        offset += 40
+        while protocol in _IPV6_EXTENSIONS and len(data) >= offset + 8:
+            protocol, offset = data[offset], offset + (data[offset + 1] + 1) * 8
+        if protocol == _IPV6_FRAGMENT:
+            return None
+    else:
+        return None
+    if end > len(data):
+        return None
+    if protocol == 6 and end >= offset + 20:
+        offset += (data[offset + 12] >> 4) * 4
+    elif protocol in {1, 17, 58} and end >= offset + 8:
+        offset += 8
+    else:
+        return None
+    return data[offset:end] if offset <= end else None
+
+
 def _packet_header(engine: str, native: Mapping[str, Any]) -> dict[str, int]:
     """Snort writes the header values itself (not for a reassembled TCP
     segment); Suricata writes the raw packet when eve's alert ``packet``
@@ -490,24 +543,56 @@ def engine_address(engine: str, address: Any) -> Any:
 def printable(data: bytes) -> str:
     """Bytes as text the way Suricata writes payload_printable: printable
     ASCII, tabs and line breaks kept, any other byte a dot."""
-    return "".join(chr(byte) if 32 <= byte < 127 or byte in (9, 10, 13) else "." for byte in data)
+    return "".join(chr(byte) if byte in _PRINTABLE else "." for byte in data)
+
+
+def mostly_binary(data: bytes) -> bool:
+    """Whether bytes are almost all binary: their text would be nearly all
+    dots (MOSTLY_BINARY)."""
+    return sum(byte in _PRINTABLE for byte in data) < MOSTLY_BINARY * len(data)
+
+
+def _packet_payload_of(native: Mapping[str, Any]) -> bytes | None:
+    """The transport payload of Suricata's raw ``packet``, or None when
+    there's no packet or it can't be read that far."""
+    packet = native.get("packet")
+    if not isinstance(packet, str) or not packet:
+        return None
+    try:
+        data = base64.b64decode(packet, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    return _packet_payload(data, _dict(native.get("packet_info")).get("linktype"))
 
 
 def _without_derived(engine: str, output: dict[str, Any], time_us: int) -> dict[str, Any]:
     """The output without the engine's ``timestamp`` when the alert's time
-    gives exactly that."""
+    gives exactly that, and without Suricata's payload_printable when its
+    raw packet's payload is almost all binary and gives exactly that text
+    (14.6). When Suricata wrote none for such a payload, it is null, so the
+    rebuild doesn't add one."""
     if output.get("timestamp") == engine_time(engine, time_us):
         del output["timestamp"]
+    if engine == "suricata":
+        payload = _packet_payload_of(output)
+        if payload and mostly_binary(payload):
+            if _PAYLOAD_TEXT not in output:
+                output[_PAYLOAD_TEXT] = _Kept(None)
+            elif output[_PAYLOAD_TEXT] == printable(payload):
+                del output[_PAYLOAD_TEXT]
     return output
 
 
 def _snort_text(output: Any) -> Any:
-    """A Snort output with the text of its b64_data beside it."""
+    """A Snort output with the text of its b64_data beside it, unless the
+    data is almost all binary."""
     if not isinstance(output, dict) or not isinstance(output.get("b64_data"), str):
         return output
     try:
         data = base64.b64decode(output["b64_data"], validate=True)
     except (ValueError, binascii.Error):
+        return output
+    if not data or mostly_binary(data):
         return output
     with_text: dict[str, Any] = {}
     for key, value in output.items():
@@ -1516,9 +1601,10 @@ def rebuild_ids_output(
     """One alert's whole IDS output from the file: its rule's part, its
     flow's part, its packet's shared part and its own part, then the fields
     its rule's name and rule text give and the fields that say what the
-    packet is, each in the engine's own spelling, and the timestamp the
-    alert's time gives, less the text the file adds beside Snort's
-    b64_data: exactly the record the engine wrote."""
+    packet is, each in the engine's own spelling, the timestamp the alert's
+    time gives and Suricata's text of an almost all binary payload, less the
+    text the file adds beside Snort's b64_data: exactly the record the
+    engine wrote."""
     rule_entry = _dict(_dict(document.get("rules")).get(rule))
     flow = _dict(_dict(document.get("flows")).get(str(packet.get("flow"))))
     output = _merged(
@@ -1571,6 +1657,13 @@ def rebuild_ids_output(
         output["timestamp"] = engine_time(engine, time_us)
     if engine == "snort":
         output.pop(SNORT_TEXT, None)
+    if engine == "suricata":
+        if _PAYLOAD_TEXT not in output:
+            payload = _packet_payload_of(output)
+            if payload and mostly_binary(payload):
+                output[_PAYLOAD_TEXT] = printable(payload)
+        elif output[_PAYLOAD_TEXT] is None:
+            del output[_PAYLOAD_TEXT]
     return _severity_in_numbers(engine, output)
 
 
