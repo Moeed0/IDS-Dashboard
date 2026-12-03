@@ -14,10 +14,12 @@ from ids.extended_alert_intelligence import (
 )
 from ids.combined_detections import (
     PKT,
+    _window_matches,
     build_combined_detections,
     combined_filename,
     complete_window_end,
     ids_output,
+    iter_window_rows,
     load_window_rows,
     newest_event_times,
     packet_counts,
@@ -1418,6 +1420,36 @@ def test_load_window_rows_reads_only_the_window(tmp_path):
         "snort": datetime(2026, 10, 15, 15, 54, 2, 662000, tzinfo=PKT),
         "suricata": datetime(2026, 10, 15, 16, 0, tzinfo=PKT),
     }
+
+
+def test_packets_are_counted_from_the_rows_one_at_a_time_keeping_little_of_each(tmp_path):
+    db_path = tmp_path / "ids_live.db"
+    _store(
+        db_path,
+        [
+            _suricata_row(_suricata_native(timestamp="2026-10-15T15:54:02.661821+0500")),
+            _snort_row(),
+            _suricata_row(),
+            _igmp_row(),
+        ],
+    )
+
+    streamed = iter_window_rows(db_path, WINDOW_START, WINDOW_END)
+    assert not isinstance(streamed, list)
+    counts = packet_counts(streamed, window_start=WINDOW_START, window_end=WINDOW_END, rule_pairs=10)
+
+    assert counts == packet_counts(
+        load_window_rows(db_path, WINDOW_START, WINDOW_END),
+        window_start=WINDOW_START, window_end=WINDOW_END, rule_pairs=10,
+    )
+    assert counts["both"] == 1 and len(counts["pairs"]) == 1
+    # Of each record, only what pairing its packet and naming its rule read.
+    matches = _window_matches(
+        load_window_rows(db_path, WINDOW_START, WINDOW_END), WINDOW_START, WINDOW_END, counting=True,
+    )
+    assert len(matches) == 4
+    assert {key for match in matches for key in match.native} <= {"pkt_num", "pkt_gen", "packet", "msg", "alert"}
+    assert all(set(match.native.get("alert", {})) <= {"signature"} for match in matches)
 
 
 def test_window_ends_where_both_engines_alerts_are_stored():

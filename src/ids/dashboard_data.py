@@ -33,6 +33,7 @@ from ids.combined_detections import (
     build_combined_detections,
     combined_filename,
     complete_window_end,
+    iter_window_rows,
     load_window_rows,
     newest_event_times,
     packet_counts,
@@ -227,7 +228,7 @@ def overview(
             "end_ms": _ms(end),
             "off": off_during(list(off_periods), _ms(start), _ms(end)),
             **packet_counts(
-                load_window_rows(db_path, start, end, engines),
+                iter_window_rows(db_path, start, end, engines),
                 window_start=start,
                 window_end=end,
             ),
@@ -769,7 +770,7 @@ def rule_pairs(db_path: Path | str, *, engines: Sequence[str] = ENGINES) -> dict
     pairs = []
     if len(engines) > 1:
         pairs = packet_counts(
-            load_window_rows(db_path, start, end, engines),
+            iter_window_rows(db_path, start, end, engines),
             window_start=start,
             window_end=end,
             rule_pairs=RULE_PAIRS,

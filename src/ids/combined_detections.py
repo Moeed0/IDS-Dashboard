@@ -40,10 +40,10 @@ import math
 import re
 import sqlite3
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from ids.community_id import community_id, protocol_number
@@ -1733,15 +1733,35 @@ def _packet_document(
     return document
 
 
+# What counting packets reads of an alert's own record: Snort's packet
+# number and Suricata's packet, to tell an engine's alerts on one packet
+# apart (_engine_packet_key), and the rule's message, for a rule pair.
+_COUNTED_FIELDS = ("pkt_num", "pkt_gen", "packet", "msg")
+
+
+def _counted(match: _Match) -> _Match:
+    """The match with only what counting packets reads of its record, so a
+    busy hour's records aren't all kept to count its packets."""
+    native = {key: match.native[key] for key in _COUNTED_FIELDS if key in match.native}
+    signature = _dict(match.native.get("alert")).get("signature")
+    if signature is not None:
+        native["alert"] = {"signature": signature}
+    return replace(match, native=native)
+
+
 def _window_matches(
     rows: Iterable[Mapping[str, Any]],
     window_start: datetime,
     window_end: datetime,
+    *,
+    counting: bool = False,
 ) -> list[_Match]:
-    """The rows' alerts whose packet time is inside the window."""
+    """The rows' alerts whose packet time is inside the window; with
+    ``counting``, each with only what counting packets reads of its record."""
     start_us, end_us = _epoch_us(window_start), _epoch_us(window_end)
     return [
-        match for match in (_to_match(row) for row in rows)
+        _counted(match) if counting else match
+        for match in (_to_match(row) for row in rows)
         if match is not None and start_us <= match.time_us <= end_us
     ]
 
@@ -1759,7 +1779,7 @@ def packet_counts(
     only Snort or only Suricata alerted on. With ``rule_pairs``, also that
     many ``pairs``: a Snort rule and a Suricata rule that fired on one
     packet, with how many packets, the most first."""
-    packets = _packets(_window_matches(rows, window_start, window_end))
+    packets = _packets(_window_matches(rows, window_start, window_end, counting=True))
     counts: dict[str, Any] = {
         "alerts": _alert_counts(
             match for packet in packets for match in packet.matches
@@ -2064,12 +2084,24 @@ def load_window_rows(
     ``event_ts_utc`` is in milliseconds; one extra millisecond on each side
     covers its rounding, and the builder applies the exact bounds.
     """
+    return list(iter_window_rows(db_path, window_start, window_end, engines))
+
+
+def iter_window_rows(
+    db_path: Path | str,
+    window_start: datetime,
+    window_end: datetime,
+    engines: Sequence[str] = KNOWN_ENGINES,
+) -> Iterator[dict[str, Any]]:
+    """The rows of ``load_window_rows`` one at a time, for a reader that
+    keeps little of each (``packet_counts``): a busy hour's records are then
+    never all in memory at once."""
     start_ms = math.floor(_epoch_us(window_start) / 1000) - 1
     end_ms = math.ceil(_epoch_us(window_end) / 1000) + 1
     connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
     try:
         connection.row_factory = sqlite3.Row
-        rows = connection.execute(
+        for row in connection.execute(
             f"""
             SELECT id, engine, event_ts_utc, msg, rule_key, raw_json
             FROM alerts
@@ -2078,10 +2110,10 @@ def load_window_rows(
             ORDER BY event_ts_utc, id
             """,
             (start_ms, end_ms, *engines),
-        ).fetchall()
+        ):
+            yield dict(row)
     finally:
         connection.close()
-    return [dict(row) for row in rows]
 
 
 def newest_event_times(
