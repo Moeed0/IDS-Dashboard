@@ -4,8 +4,10 @@ were from it and to it), its activity (alerts per step, by engine, and
 the addresses it talked to most), its apps (as Snort's OpenAppID named its
 connections) and the TLS fingerprints it used (ids/tls_fingerprints.py).
 
-A device is a lab address: one that stays in the network (private or
-link-local), never a multicast or broadcast one. Everything is read from
+A device is a lab IPv4 address: one that stays in the network (private or
+link-local), never a multicast or broadcast one. IPv6 addresses are left
+out: the lab's devices are listed by their IPv4 addresses, and their IPv6
+link-local ones only listed them a second time. Everything is read from
 the stored alerts and fingerprints; nothing is fetched."""
 
 from __future__ import annotations
@@ -38,16 +40,16 @@ PEERS_SHOWN = 10
 
 
 def is_device(value: Any) -> bool:
-    """A lab device's address: private or link-local, not multicast,
+    """A lab device's address: IPv4, private or link-local, not multicast,
     broadcast or unspecified."""
     text = str(value or "").strip()
     try:
-        address = ipaddress.ip_address(text)
+        address = ipaddress.IPv4Address(text)
     except ValueError:
         return False
     if address.is_multicast or address.is_unspecified or address.is_loopback:
         return False
-    if address.version == 4 and (text.endswith(".255") or text == "255.255.255.255"):
+    if text.endswith(".255"):
         return False
     return address.is_private or address.is_link_local
 
@@ -141,9 +143,9 @@ def device_screen(
         try:
             address = str(ipaddress.ip_address(address))
         except ValueError:
-            raise ValueError("address must be a lab device's address, like 192.168.50.165") from None
+            raise ValueError("address must be a lab device's IPv4 address, like 192.168.50.165") from None
         if not is_device(address):
-            raise ValueError("address must be a lab device's address, like 192.168.50.165")
+            raise ValueError("address must be a lab device's IPv4 address, like 192.168.50.165")
     window_ms = int(WINDOW_LENGTHS[length].total_seconds() * 1000)
     since_ms = now_ms - window_ms
     fingerprints = fingerprint_list(db_path, intel_db)["fingerprints"]

@@ -47,8 +47,8 @@ def _alert(engine, time, sid, src, dst, msg="a rule", gid=1, app=None):
 @pytest.fixture
 def lab(tmp_path):
     """Alerts of the phone (.120), the router's IPv6 address (stored
-    written out in full) and addresses that are no device, an hour before
-    the fingerprints' newest handshake."""
+    written out in full, and named) and addresses that are no device, an
+    hour before the fingerprints' newest handshake."""
     path, newest = _database(tmp_path)
     now = newest + HOUR
     alerts = [
@@ -72,10 +72,14 @@ def lab(tmp_path):
     return path, now
 
 
-def test_only_lab_addresses_are_devices():
+def test_only_lab_ipv4_addresses_are_devices():
     assert is_device("192.168.50.165")
-    assert is_device("fe80:0000:0000:0000:bafb:b3ff:fec0:bb28")
-    for address in ("224.0.0.22", "192.168.50.255", "255.255.255.255", "ff02::c", "8.8.8.8", "0.0.0.0", "", None, "x"):
+    assert is_device("169.254.10.20")
+    for address in (
+        "224.0.0.22", "192.168.50.255", "255.255.255.255", "8.8.8.8", "0.0.0.0", "", None, "x",
+        # IPv6: none, the lab's own link-local and private ones too.
+        "fe80:0000:0000:0000:bafb:b3ff:fec0:bb28", ROUTER_V6, "fd00::1", "ff02::c",
+    ):
         assert not is_device(address)
 
 
@@ -92,12 +96,11 @@ def test_the_devices_are_the_lab_addresses_with_alerts_fingerprints_or_names(lab
     page = device_screen(path, length="1 day", now_ms=now)
 
     listed = {device["address"]: device for device in page["devices"]}
-    # The router's two spellings are one device; the internet, multicast and
-    # broadcast addresses are none.
-    assert set(listed) == {PHONE, "192.168.50.1", ROUTER_V6, "192.168.50.121", "192.168.50.143"}
+    # The router's IPv6 address is none, though it has an alert and a name;
+    # nor are the internet, multicast and broadcast addresses.
+    assert set(listed) == {PHONE, "192.168.50.1", "192.168.50.121", "192.168.50.143"}
     assert listed[PHONE]["alerts"] == 6
     assert listed[PHONE]["name"] == {"name": "Phone", "kind": "given"}
-    assert listed[ROUTER_V6]["alerts"] == 1
     assert listed["192.168.50.143"]["alerts"] == 0
     # The most alerts first.
     assert page["devices"][0]["address"] == PHONE
@@ -133,15 +136,12 @@ def test_a_device_page_has_its_alerts_activity_apps_and_fingerprints(lab):
     assert device["fingerprints"] and {row["device"] for row in device["fingerprints"]} == {PHONE}
 
 
-def test_an_ipv6_device_is_found_however_its_alerts_spell_it(lab):
+def test_an_ipv6_address_has_no_device_page(lab):
     path, now = lab
 
-    device = device_screen(path, "fe80:0:0:0:bafb:b3ff:fec0:bb28", length="1 hour", now_ms=now)["device"]
-
-    assert device["address"] == ROUTER_V6
-    assert device["name"] == {"name": "Router", "kind": "given"}
-    assert device["totals"]["suricata"] == {"alerts": 1, "from": 1, "to": 0}
-    assert device["peers"] == [{"address": "ff02::c", "alerts": 1}]
+    for address in (ROUTER_V6, "fe80:0:0:0:bafb:b3ff:fec0:bb28"):
+        with pytest.raises(ValueError, match="IPv4"):
+            device_screen(path, address, length="1 hour", now_ms=now)
 
 
 def test_a_short_window_leaves_older_alerts_and_fingerprints_out(lab):
@@ -163,7 +163,7 @@ def test_the_api_gives_the_device_page_and_refuses_an_address_that_is_no_device(
     status, _, body = _get(app, "/device", token=None, address=PHONE, length="7 days")
     assert status == 200
     assert json.loads(body)["device"]["address"] == PHONE
-    for address in ("8.8.8.8", "224.0.0.22", "phone"):
+    for address in ("8.8.8.8", "224.0.0.22", ROUTER_V6, "phone"):
         status, _, body = _get(app, "/device", token=None, address=address)
         assert status == 400
         assert "lab device" in json.loads(body)["error"]

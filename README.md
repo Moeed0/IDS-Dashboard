@@ -115,7 +115,8 @@ network interface (afpacket)
   whenever the index is newer, and keeps every rule on in the engines'
   config; only the dashboard turns one off.
 - **Devices:** one lab device on one page. Choose a device (each lab
-  address with alerts, a TLS fingerprint or a name, the most alerts first)
+  IPv4 address with alerts, a TLS fingerprint or a name, the most alerts
+  first; IPv6 addresses are left out)
   and the time (the last 5 minutes to 7 days), and see in boxes: its
   alerts, from it and to it, by engine; its activity (its alerts over the
   time, by engine); the addresses it talked to most; its apps (as Snort's
