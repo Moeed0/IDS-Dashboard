@@ -210,7 +210,9 @@ function Apps({ device }: { device: DeviceData }) {
         <ul className="device-apps">
           {device.apps.map((app) => (
             <li key={app.name}>
-              <strong>{app.name}</strong> <span className="muted">{count(app.alerts)} alerts</span>
+              <strong>{app.name}</strong> <span className="muted">
+                {count(app.alerts)} alert{app.alerts === 1 ? "" : "s"}
+              </span>
             </li>
           ))}
         </ul>
@@ -222,7 +224,9 @@ function Apps({ device }: { device: DeviceData }) {
         <ul className="device-apps">
           {fromTls.programs.map((app) => (
             <li key={app.name}>
-              <strong>{app.name}</strong> <span className="muted">{count(app.connections)} connections</span>
+              <strong>{app.name}</strong> <span className="muted">
+                {count(app.connections)} connection{app.connections === 1 ? "" : "s"}
+              </span>
             </li>
           ))}
         </ul>
@@ -339,7 +343,7 @@ export function Devices({
             <Tile
               label="TLS fingerprints"
               value={count(device.fingerprints.length)}
-              details={device.fingerprints.length ? [`${count(connections)} connections in all`] : []}
+              details={device.fingerprints.length ? [`${count(connections)} connection${connections === 1 ? "" : "s"} in all`] : []}
             />
             <Tile
               label="Last alert"
