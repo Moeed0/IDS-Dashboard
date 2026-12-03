@@ -64,7 +64,7 @@ from ids.tls_fingerprints import fingerprints_in
 
 
 SCHEMA_ID = "ids.combined-detections"
-SCHEMA_VERSION = "14.6"
+SCHEMA_VERSION = "14.7"
 
 PKT = ZoneInfo("Asia/Karachi")
 
@@ -105,6 +105,9 @@ SNORT_TEXT = "b64_data_printable"
 # this share of its bytes are printable (14.6): the router's encrypted
 # broadcasts (1%), pings (0%). A DNS answer (12% and up) keeps its names.
 MOSTLY_BINARY = 0.10
+# Nor is a payload with fewer printable bytes than this text (14.7): an
+# IGMP report's 8 bytes with one stray printable byte (".d......").
+MIN_PRINTABLE = 2
 _PRINTABLE = frozenset(range(32, 127)) | {9, 10, 13}
 
 _LINK_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
@@ -548,8 +551,9 @@ def printable(data: bytes) -> str:
 
 def mostly_binary(data: bytes) -> bool:
     """Whether bytes are almost all binary: their text would be nearly all
-    dots (MOSTLY_BINARY)."""
-    return sum(byte in _PRINTABLE for byte in data) < MOSTLY_BINARY * len(data)
+    dots (MOSTLY_BINARY, MIN_PRINTABLE)."""
+    readable = sum(byte in _PRINTABLE for byte in data)
+    return readable < MIN_PRINTABLE or readable < MOSTLY_BINARY * len(data)
 
 
 def _packet_payload_of(native: Mapping[str, Any]) -> bytes | None:

@@ -763,7 +763,7 @@ def test_alert_counts_leave_out_an_engine_that_raised_none():
         "schema", "schema_version", "generated_at", "window", "alerts", "ids_output",
         "rules", "packets",
     ]
-    assert document["schema_version"] == "14.6"
+    assert document["schema_version"] == "14.7"
     assert document["alerts"] == {"snort": 2, "suricata": 2}
     assert not {
         "classification", "guidance", "summary", "routine", "sessions",
@@ -1740,6 +1740,8 @@ def test_the_file_writes_snorts_payload_as_text_beside_it():
     dns = base64.b64encode(b"\x1b\x7f\x81\x80" + bytes(8) + b"\x03www\x06google\x03com" + bytes(78)).decode()
     # Almost all binary (1 byte in 20 printable): no text, only dots.
     binary = base64.b64encode(bytes([0x01, 0xF0, 0x00, 0x81] * 5)[:-1] + b"A").decode()
+    # An IGMP report: 1 printable byte in 8, fewer than 2: no text either.
+    igmp = base64.b64encode(bytes([0x11, 0x64, 0xEE, 0x9B, 0, 0, 0, 0])).decode()
     rows = [
         _snort_row(_snort_native(b64_data=request)),
         _snort_row(
@@ -1749,6 +1751,10 @@ def test_the_file_writes_snorts_payload_as_text_beside_it():
         _snort_row(
             _snort_native(b64_data=binary, pkt_num=29747, timestamp="10/15-15:54:04.000000"),
             event_ts_utc=1792061644000,
+        ),
+        _snort_row(
+            _snort_native(b64_data=igmp, pkt_num=29748, timestamp="10/15-15:54:05.000000"),
+            event_ts_utc=1792061645000,
         ),
     ]
 
@@ -1760,7 +1766,7 @@ def test_the_file_writes_snorts_payload_as_text_beside_it():
     ) == 1
     for _, _, entry, _ in _alerts(document, "snort"):
         output = entry["ids_output"]
-        if output["b64_data"] == binary:
+        if output["b64_data"] in (binary, igmp):
             assert "b64_data_printable" not in output
         else:
             # Right after the Base64 it is the text of.

@@ -1,4 +1,4 @@
-# Combined Snort + Suricata JSON (schema `ids.combined-detections` 14.6)
+# Combined Snort + Suricata JSON (schema `ids.combined-detections` 14.7)
 
 Built in the **Alert Explorer** from the alerts its filters choose ("Download
 JSON", or "Send" to the LLM PC), or by the API for a whole time window (5
@@ -40,9 +40,10 @@ without decoding the Base64: Suricata's own `payload_printable` stays beside
 its raw `packet`, and Snort's `b64_data` has its text beside it in
 `b64_data_printable`, which the file adds (10.0 to 14.4 left Suricata's text
 out when its raw packet gave the same, and gave Snort's none). A payload
-that is almost all binary, fewer than 1 byte in 10 printable, has no text:
-it would be only dots (14.6; such as the router's encrypted broadcasts to
-port 20002, 1% printable, and pings). A DNS answer, its names 11% or more
+that is almost all binary, fewer than 1 byte in 10 printable (14.6) or
+fewer than 2 printable bytes (14.7), has no text: it would be only dots
+(such as the router's encrypted broadcasts to port 20002, 1% printable,
+pings, and an IGMP report's 8 bytes with one stray printable byte). A DNS answer, its names 11% or more
 of it, keeps its text.
 
 Each alert's whole record can be put back together exactly from these parts
