@@ -89,8 +89,9 @@ network interface (afpacket)
   - the top rules, each with a box ticked while the rule is on: untick the
     false positives (and tick, or "Turn back on" in the list of rules
     turned off below them, the ones to bring back), then Apply in the bar at the bottom: the rules
-    are turned off or on in their engines within a minute or two, each
-    engine reloading once for them all. Root's `ids-rules-off` does it, once
+    are turned off or on in their engines once each has reloaded, once for
+    them all (from half a minute to over a quarter of an hour here; the
+    list says "Turning off…" meanwhile). Root's `ids-rules-off` does it, once
     `sudo deploy/install-rules-off.sh` has set it up: it suppresses the
     rule (Suricata's threshold file, Snort's suppress list) and reloads
     the engine, which keeps capturing meanwhile. With

@@ -14,13 +14,15 @@ same:
 
 - Suricata: "suppress gen_id <gid>, sig_id <sid>" lines in its threshold
   file (/etc/suricata/threshold.config, between this script's marker
-  lines), loaded with a rules reload (systemctl reload suricata), which
-  keeps capturing meanwhile;
+  lines), loaded with a rules reload (SIGUSR2), which keeps capturing
+  meanwhile;
 - Snort: the file /usr/local/etc/snort/suppress_dashboard.lua, which
   deploy/snort/snort.lua adds to its suppress list, loaded by a reload of
   its config (SIGHUP), which keeps capturing meanwhile.
 
-An engine whose rules didn't change isn't touched. A list the dashboard
+An engine whose rules didn't change isn't touched, unless it didn't take
+them the last time. Each engine gets RELOAD_SECONDS to say it reloaded,
+however long that takes. A list the dashboard
 saves while this runs is applied as soon as this run has applied the one
 before it. The status file (in a
 folder only root writes) says when the list was applied and how each engine
@@ -43,8 +45,9 @@ BEGIN = "# BEGIN ids-dashboard: rules turned off from the dashboard (ids-rules-o
 END = "# END ids-dashboard"
 MAX_LIST_BYTES = 1024 * 1024
 MAX_RULES = 1000
-# How long an engine gets to load its rules again.
-RELOAD_SECONDS = 240
+# How long an engine gets to load its rules again: on this machine a
+# reload has taken from half a minute to over a quarter of an hour.
+RELOAD_SECONDS = 30 * 60
 
 
 def rules_in(path: Path) -> list[tuple[str, int, int]]:
@@ -112,13 +115,34 @@ def _lines(path: Path) -> int:
         return 0
 
 
+def suricata_reload_outcome(log: list[str], count: int) -> str | None:
+    """What Suricata's log since its reload signal says: "reloaded" once a
+    reload that started after it read the threshold file with ``count``
+    entries and swapped the rules in, an error when it read another number,
+    or None while it is still at it. A reload already under way when the
+    signal came (the nightly rule update's) is passed over: Suricata starts
+    the signal's own once it is done."""
+    found = None
+    started = False
+    for line in log:
+        if "rule reload starting" in line:
+            started, found = True, None
+        elif started and "Threshold config parsed" in line:
+            found = line.rsplit(":", 1)[-1].strip()
+        elif found is not None and "rule reload complete" in line:
+            return "reloaded" if found.startswith(f"{count} rule") else f"error: Suricata read {found}"
+    return None
+
+
 def reload_suricata(count: int) -> str:
-    """Reloads Suricata's rules and waits for its log to say it read the
-    threshold file with ``count`` entries."""
+    """Has Suricata reload its rules (SIGUSR2; it keeps capturing) and waits
+    for its log to say it did with the threshold file's ``count`` entries.
+    Not ``systemctl reload suricata``: systemd gives up on that after 5
+    minutes (TimeoutStartSec), while Suricata goes on reloading."""
     before = _lines(SURICATA_LOG)
-    result = subprocess.run(["systemctl", "reload", "suricata"], capture_output=True, text=True)
+    result = subprocess.run(["systemctl", "kill", "--signal=USR2", "suricata"], capture_output=True, text=True)
     if result.returncode:
-        return f"error: systemctl reload suricata: {(result.stderr or result.stdout).strip()[:200]}"
+        return f"error: systemctl kill --signal=USR2 suricata: {(result.stderr or result.stdout).strip()[:200]}"
     deadline = time.monotonic() + RELOAD_SECONDS
     while time.monotonic() < deadline:
         time.sleep(3)
@@ -127,11 +151,10 @@ def reload_suricata(count: int) -> str:
                 new = stream.readlines()[before:]
         except OSError:
             continue
-        for line in new:
-            if "Threshold config parsed" in line:
-                found = line.rsplit(":", 1)[-1].strip()
-                return "reloaded" if found.startswith(f"{count} rule") else f"error: Suricata read {found}"
-    return "error: Suricata didn't finish reloading its rules within 4 minutes"
+        outcome = suricata_reload_outcome(new, count)
+        if outcome:
+            return outcome
+    return f"error: Suricata didn't finish reloading its rules within {RELOAD_SECONDS // 60} minutes"
 
 
 def snort_service() -> str | None:
@@ -195,7 +218,7 @@ def reload_snort() -> str:
     if service is None:
         return "error: no Snort service is running"
     if not _wait_until_capturing(service):
-        return "error: Snort didn't finish starting within 4 minutes"
+        return f"error: Snort didn't finish starting within {RELOAD_SECONDS // 60} minutes"
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     result = subprocess.run(["systemctl", "kill", "--signal=HUP", service], capture_output=True, text=True)
     if result.returncode:
@@ -206,7 +229,10 @@ def reload_snort() -> str:
         outcome = reload_outcome(_journal(service, since))
         if outcome:
             return outcome
-    return f"error: Snort didn't say it had reloaded its config within 4 minutes (journalctl -u {service})"
+    return (
+        f"error: Snort didn't say it had reloaded its config within {RELOAD_SECONDS // 60} minutes"
+        f" (journalctl -u {service})"
+    )
 
 
 def _saved(path: Path) -> bytes | None:
@@ -219,9 +245,25 @@ def _saved(path: Path) -> bytes | None:
         return None
 
 
-def apply_list(listed: Path) -> dict:
+def _status(path: Path) -> dict | None:
+    """The status a run wrote last, or None."""
+    try:
+        status = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return status if isinstance(status, dict) else None
+
+
+def apply_list(listed: Path, previous: dict | None = None) -> dict:
     """Applies the list as it is now: each engine's file written and, where
-    it changed, the engine reloaded. The status for the dashboard."""
+    it changed or the engine didn't take it the last time (``previous``, the
+    status then), the engine reloaded. The status for the dashboard."""
+    engines_before = previous.get("engines") if isinstance(previous, dict) else None
+
+    def failed(engine: str) -> bool:
+        before = engines_before.get(engine) if isinstance(engines_before, dict) else None
+        return isinstance(before, str) and before.startswith("error")
+
     status: dict = {"applied_ms": int(time.time() * 1000), "engines": {}}
     try:
         rules = rules_in(listed) if listed.exists() else []
@@ -234,12 +276,12 @@ def apply_list(listed: Path) -> dict:
     if SURICATA_THRESHOLDS.parent.is_dir():
         current = SURICATA_THRESHOLDS.read_text() if SURICATA_THRESHOLDS.exists() else ""
         text = suricata_text(current, suricata)
-        changed = write(SURICATA_THRESHOLDS, text)
+        changed = write(SURICATA_THRESHOLDS, text) or failed("suricata")
         # Suricata counts every entry in the file, its own and these.
         entries = sum(1 for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#"))
         status["engines"]["suricata"] = reload_suricata(entries) if changed else "unchanged"
     if SNORT_FILE.parent.is_dir():
-        changed = write(SNORT_FILE, snort_text(snort))
+        changed = write(SNORT_FILE, snort_text(snort)) or failed("snort")
         status["engines"]["snort"] = reload_snort() if changed else "unchanged"
     return status
 
@@ -257,11 +299,14 @@ def main() -> int:
     status_path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     # A list saved while this runs doesn't start it again (systemd doesn't
     # start a service that is already running), so it is applied here once
-    # this pass is done, until the list stays as it was applied.
+    # this pass is done, until the list stays as it was applied. An engine
+    # that didn't take the list the last time is reloaded again.
+    previous = _status(status_path)
     for _ in range(MAX_PASSES):
         before = _saved(listed)
-        status = apply_list(listed)
+        status = apply_list(listed, previous)
         write(status_path, json.dumps(status, indent=2) + "\n")
+        previous = status
         print(json.dumps(status), flush=True)
         if _saved(listed) == before:
             break

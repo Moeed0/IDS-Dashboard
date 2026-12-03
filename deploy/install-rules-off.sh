@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lets the dashboard turn rules off: a rule ticked as a false positive in
-# the Overview's Top rules is suppressed in its engine within a minute or
-# two, and unticking it turns it back on, with no command to run.
+# the Overview's Top rules is suppressed in its engine once the engine has
+# reloaded (from half a minute to over a quarter of an hour on this
+# machine), and unticking it turns it back on, with no command to run.
 #
 #     sudo deploy/install-rules-off.sh
 #
@@ -51,7 +52,6 @@ done
 systemctl daemon-reload
 systemctl enable --now ids-rules-off.path
 
-echo "== Applying the list as it is now"
-systemctl start ids-rules-off.service || true
-cat /var/lib/ids-rules-off/status.json 2> /dev/null || true
+echo "== Applying the list as it is now; the dashboard shows how each engine took it"
+systemctl start --no-block ids-rules-off.service
 echo "== Done: rules ticked in the dashboard's Top rules are turned off from now on."

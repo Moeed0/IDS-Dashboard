@@ -99,6 +99,56 @@ def test_root_s_applier_reads_snort_s_reload_messages():
     assert applier.reload_outcome("Reload in progress [signal], attempting command: [signal]").startswith("error")
 
 
+def test_root_s_applier_reads_suricata_s_reload_messages():
+    applier = _applier()
+    ours = [
+        "Notice: detect: rule reload starting\n",
+        "Info: detect: tenant id 0:  3 rule files processed. 69589 rules successfully loaded\n",
+        "Info: threshold-config: tenant id 0: Threshold config parsed: 6 rule(s) found\n",
+    ]
+    assert applier.suricata_reload_outcome(ours, 6) is None
+    assert applier.suricata_reload_outcome([*ours, "Notice: detect: rule reload complete\n"], 6) == "reloaded"
+    assert applier.suricata_reload_outcome([*ours, "Notice: detect: rule reload complete\n"], 5) == (
+        "error: Suricata read 6 rule(s) found"
+    )
+    # A reload under way when the signal came (begun before the log read
+    # from): its end isn't the signal's reload.
+    earlier = [
+        "Info: threshold-config: tenant id 0: Threshold config parsed: 2 rule(s) found\n",
+        "Notice: detect: rule reload complete\n",
+    ]
+    assert applier.suricata_reload_outcome(earlier, 2) is None
+    assert applier.suricata_reload_outcome([*earlier, *ours, "Notice: detect: rule reload complete\n"], 6) == "reloaded"
+
+
+def test_root_s_applier_reloads_an_engine_again_that_didn_t_take_the_list(tmp_path, monkeypatch):
+    applier = _applier()
+    path = tmp_path / "rules_off.json"
+    set_rule(path, "snort", 1, 65062, True, now_ms=1)
+    set_rule(path, "suricata", 1, 2210020, True, now_ms=2)
+    monkeypatch.setattr(applier, "SURICATA_THRESHOLDS", tmp_path / "suricata" / "threshold.config")
+    monkeypatch.setattr(applier, "SNORT_FILE", tmp_path / "snort" / "suppress_dashboard.lua")
+    (tmp_path / "suricata").mkdir()
+    (tmp_path / "snort").mkdir()
+    reloads = []
+    monkeypatch.setattr(applier, "reload_suricata", lambda count: reloads.append("suricata") or "reloaded")
+    monkeypatch.setattr(applier, "reload_snort", lambda: reloads.append("snort") or "reloaded")
+
+    assert applier.apply_list(path)["engines"] == {"suricata": "reloaded", "snort": "reloaded"}
+    assert reloads == ["suricata", "snort"]
+    # The same list: no engine is reloaded, unless it didn't take the list
+    # the last time.
+    reloads.clear()
+    assert applier.apply_list(path, {"engines": {"suricata": "reloaded", "snort": "reloaded"}})["engines"] == {
+        "suricata": "unchanged", "snort": "unchanged",
+    }
+    assert reloads == []
+    late = {"engines": {"suricata": "error: Suricata didn't finish reloading its rules within 30 minutes",
+                        "snort": "unchanged"}}
+    assert applier.apply_list(path, late)["engines"] == {"suricata": "reloaded", "snort": "unchanged"}
+    assert reloads == ["suricata"]
+
+
 def test_root_s_applier_applies_a_list_saved_while_it_ran(tmp_path, monkeypatch, capsys):
     # The dashboard saves the list again while the first one is applied
     # (systemd doesn't start the service again then): it is applied next.
@@ -107,7 +157,7 @@ def test_root_s_applier_applies_a_list_saved_while_it_ran(tmp_path, monkeypatch,
     set_rule(path, "snort", 112, 1, True, now_ms=1)
     applied = []
 
-    def apply_list(listed):
+    def apply_list(listed, previous=None):
         applied.append(applier.rules_in(listed))
         if len(applied) == 1:
             set_rule(path, "snort", 112, 1, False, now_ms=2)
