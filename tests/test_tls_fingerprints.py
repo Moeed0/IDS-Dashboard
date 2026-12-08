@@ -6,6 +6,7 @@ import re
 import shutil
 import sqlite3
 import tarfile
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -130,6 +131,19 @@ def test_each_device_and_fingerprint_is_one_row_with_its_connections_and_sites(t
     # The newest first.
     seen = [row["last_seen_ms"] for row in fingerprint_list(path)["fingerprints"]]
     assert seen == sorted(seen, reverse=True)
+    # And each device's sites, with how many times and when first and last.
+    with closing(sqlite3.connect(path)) as conn:
+        sites = {
+            (device, site): (connections, first <= last == listed[(device, CHROME_LIKE)]["last_seen_ms"])
+            for device, site, connections, first, last in conn.execute(
+                "SELECT device, site, connections, first_seen, last_seen FROM tls_device_sites"
+            )
+        }
+    assert sites == {
+        ("192.168.50.120", "www.example.com"): (2, True),
+        ("192.168.50.121", "api.example.org"): (1, False),
+        ("192.168.50.121", "www.example.com"): (1, True),
+    }
 
 
 def test_a_fingerprint_is_named_and_the_name_taken_away(tmp_path):

@@ -2,7 +2,9 @@
 and for the one chosen, over the window, its alerts (each rule, how many
 were from it and to it), its activity (alerts per step, by engine, and
 the addresses it talked to most), its apps (as Snort's OpenAppID named its
-connections) and the TLS fingerprints it used (ids/tls_fingerprints.py).
+connections), the services it reached (by the sites its TLS connections
+named, each with when it last reached one) and the TLS fingerprints it used
+(ids/tls_fingerprints.py).
 
 A device is a lab IPv4 address: one that stays in the network (private or
 link-local), never a multicast or broadcast one. IPv6 addresses are left
@@ -218,11 +220,13 @@ def _device(
             "alerts": count,
             "from": sent or 0,
             "to": received or 0,
+            # When its newest alert was.
+            "last_ms": last,
         }
-        for engine, gid, sid, rev, message, count, sent, received in conn.execute(
+        for engine, gid, sid, rev, message, count, sent, received, last in conn.execute(
             f"""
             SELECT engine, gid, sid, rev, MAX(msg), COUNT(*) AS alerts,
-                   SUM(src_addr IN {stored}), SUM(dst_addr IN {stored})
+                   SUM(src_addr IN {stored}), SUM(dst_addr IN {stored}), MAX(event_ts_utc)
             {mine}
             GROUP BY engine, gid, sid, rev
             ORDER BY alerts DESC, engine, gid, sid, rev
@@ -263,7 +267,7 @@ def _device(
 
     apps = conn.execute(
         f"""
-        SELECT app, COUNT(*) AS alerts
+        SELECT app, COUNT(*) AS alerts, MAX(event_ts_utc)
         {mine} AND app IS NOT NULL AND TRIM(app) != ''
         GROUP BY app
         ORDER BY alerts DESC, app
@@ -275,6 +279,7 @@ def _device(
     intel = Intel(intel_db)
     try:
         who = names_of([address, *(peer for peer, _ in peers)], given, intel)
+        services = _services(conn, stored, values, intel)
     finally:
         intel.close()
 
@@ -295,5 +300,36 @@ def _device(
             {"address": peer, "alerts": count} | ({"name": who[peer]} if peer in who else {})
             for peer, count in peers
         ],
-        "apps": [{"name": str(app).strip(), "alerts": count} for app, count in apps],
+        # Each with when its newest alert was.
+        "apps": [{"name": str(app).strip(), "alerts": count, "last_ms": last} for app, count, last in apps],
+        "services": services,
     }
+
+
+def _services(
+    conn: sqlite3.Connection, stored: str, values: dict[str, Any], intel: Intel
+) -> list[dict[str, Any]]:
+    """The services whose sites (SNI) it last reached in the window, each
+    once, with when it last reached one of them, the newest first (by name
+    at the same time); sites of no known service left out. None in a
+    database from before the collector kept each device's sites."""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tls_device_sites'"
+    ).fetchone():
+        return []
+    last = dict(
+        conn.execute(
+            f"""
+            SELECT site, MAX(last_seen) FROM tls_device_sites
+            WHERE device IN {stored} AND last_seen >= :since
+            GROUP BY site
+            """,
+            values,
+        ).fetchall()
+    )
+    services = [
+        {"name": group["name"], "last_ms": max(last[site] for site in group["sites"])}
+        for group in intel.grouped(last)
+        if group["name"]
+    ]
+    return sorted(services, key=lambda service: (-service["last_ms"], service["name"]))

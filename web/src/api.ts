@@ -692,6 +692,8 @@ export interface DeviceRule {
   alerts: number;
   from: number;
   to: number;
+  /** When its newest alert was. */
+  last_ms: number;
 }
 
 /** All about one device over the window (/device?address=). */
@@ -706,10 +708,19 @@ export interface DeviceData {
   chart: { start_ms: number; step_ms: number; alerts: Partial<Record<Engine, number[]>>; off: OffPeriod[] };
   /** The other ends of its alerts, the most first (at most 10). */
   peers: { address: string; alerts: number; name?: DeviceName }[];
-  /** As Snort's OpenAppID named its connections, the most alerts first. */
-  apps: { name: string; alerts: number }[];
+  /** As Snort's OpenAppID named its connections, the most alerts first,
+   * each with when its newest alert was. */
+  apps: { name: string; alerts: number; last_ms: number }[];
+  /** The services whose sites (SNI) it reached in the window, each once,
+   * with when it last reached one of them, the newest first. */
+  services: DeviceService[];
   /** The TLS fingerprints it used in the window, the newest first. */
   fingerprints: TlsFingerprint[];
+}
+
+export interface DeviceService {
+  name: string;
+  last_ms: number;
 }
 
 export interface DevicePage {

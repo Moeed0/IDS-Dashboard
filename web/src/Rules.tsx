@@ -1,8 +1,9 @@
 // Every rule both engines load (GET /rules), a page at a time, chosen by
 // category, classtype, protocol, severity, what it names (a CVE or MITRE
-// technique), whether it has raised alerts and whether it is on: ticked while
-// it is on. Untick a rule and press Apply to turn it off in its engine; tick
-// it again to turn it back on (ids/rule_list.py, ids/rules_off.py).
+// technique), whether it has raised alerts and whether it is on, the most
+// alerts first: ticked while it is on. Untick a rule and press Apply to turn
+// it off in its engine; tick it again to turn it back on (ids/rule_list.py,
+// ids/rules_off.py).
 import { useEffect, useState } from "react";
 import { EngineIcon, SEVERITY_WORDS, SeverityCircles } from "./AlertExplorer";
 import { count, NAMES, offState, ruleKey, useApi, type Engine, type ListedRule, type Options, type RuleListPage } from "./api";
@@ -40,7 +41,8 @@ const NO_FILTERS: Filters = {
   fired: "",
   state: "",
   search: "",
-  sort: "",
+  // The rules that raised the most alerts first; "" is by rule.
+  sort: "alerts",
   page_size: PAGE_SIZES[0],
 };
 

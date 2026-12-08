@@ -17,7 +17,10 @@ handshake's here (``handshake``, ``record_handshakes``):
   event, an IP rule) is named by its server's address (``names_by_address``),
   as probable: one address can serve several sites. An address no handshake
   went to is named by the network that owns it (iptoasn.com, ``ip_owners``
-  in the threat-intel database): who runs the server, not the app.
+  in the threat-intel database): who runs the server, not the app;
+- ``tls_device_sites``: the sites (SNI) each device reached, when first and
+  last and how many times, so the Devices page lists the services a device
+  reached in a window, each by when it last reached one of its sites.
 
 Without a person's name, ``fingerprint_list`` names what it can from the
 threat-intel database (data/intel/intel.db, scripts/download_intel_sources.py
@@ -104,6 +107,16 @@ TABLES = (
         PRIMARY KEY (server, site)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS tls_device_sites (
+        device TEXT NOT NULL,
+        site TEXT NOT NULL,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        connections INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (device, site)
+    )
+    """,
 )
 
 
@@ -187,8 +200,8 @@ def _list(text: Any) -> list[Any]:
 
 
 def record_handshakes(conn: sqlite3.Connection, handshakes: Iterable[Mapping[str, Any]]) -> int:
-    """Adds the handshakes to ``tls_fingerprints`` (the caller commits); how
-    many it added."""
+    """Adds the handshakes to ``tls_fingerprints``, ``tls_servers`` and
+    ``tls_device_sites`` (the caller commits); how many it added."""
     count = 0
     for shake in handshakes:
         key = (shake["device"], shake["fingerprint"])
@@ -233,6 +246,18 @@ def record_handshakes(conn: sqlite3.Connection, handshakes: Iterable[Mapping[str
                     connections = connections + 1
                 """,
                 (shake["server"], shake["site"].lower(), shake["time_ms"], shake["time_ms"]),
+            )
+        if shake.get("site"):
+            conn.execute(
+                """
+                INSERT INTO tls_device_sites (device, site, first_seen, last_seen, connections)
+                VALUES (?, ?, ?, ?, 1)
+                ON CONFLICT (device, site) DO UPDATE SET
+                    first_seen = MIN(first_seen, excluded.first_seen),
+                    last_seen = MAX(last_seen, excluded.last_seen),
+                    connections = connections + 1
+                """,
+                (shake["device"], shake["site"].lower(), shake["time_ms"], shake["time_ms"]),
             )
         count += 1
     return count

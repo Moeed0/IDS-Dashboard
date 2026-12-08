@@ -104,8 +104,8 @@ network interface (afpacket)
   protocol, severity, whether it names a CVE or a MITRE ATT&CK technique,
   whether it has raised alerts, on or off, and a search by message, SID,
   GID:SID, CVE or technique (T1071). Each rule shows how many stored
-  alerts it has raised (counted at most once a minute), and the list can be
-  sorted by them, the most first. Each rule
+  alerts it has raised (counted at most once a minute), and the list opens
+  with the rules that raised the most first (or sorted by rule). Each rule
   is ticked while it is on: untick it and Apply in the bar at the bottom
   to turn it off, tick it again to turn it back on, the same way as the
   top rules' boxes (`ids-rules-off`). Each rule's severity is the
@@ -117,14 +117,21 @@ network interface (afpacket)
 - **Devices:** one lab device on one page. Choose a device (each lab
   IPv4 address with alerts, a TLS fingerprint or a name, the most alerts
   first; IPv6 addresses are left out)
-  and the time (the last 5 minutes to 7 days), and see in boxes: its
-  alerts, from it and to it, by engine; its activity (its alerts over the
-  time, by engine); the addresses it talked to most; its apps (as Snort's
-  OpenAppID named its connections, and the programs and services its TLS
-  fingerprints name); its alerts by rule, how many from it and how many to
-  it, each count opening the Alert Explorer on those alerts (Rule, Source
-  or Destination and Time set); and the TLS fingerprints it used in that
-  time (`src/ids/devices.py`, `GET /device`).
+  and the time (the last 5 minutes to 7 days), and see: its alerts by
+  engine, with how many were from it and to it and its last and first;
+  its activity (its alerts over the time, by engine); side by side, the
+  addresses it talked to most, its apps (Snort's OpenAppID names and the
+  programs its TLS fingerprints name in one list, each tagged Snort or
+  TLS, each with when it was last seen) and the services its TLS
+  connections reached in that time, each with when it last reached one of
+  its sites (the collector keeps each device's sites for this,
+  `tls_device_sites`, since 8 Dec 2026); below them its alerts by rule, how many from
+  it and how many to it and when the newest was, each count opening the
+  Alert Explorer on those alerts (Rule, Source or Destination and Time
+  set); and the TLS
+  fingerprints it used in that time. It updates every 30 seconds; a ring
+  in the corner fills until the next update (`src/ids/devices.py`,
+  `GET /device`).
 - **Who each address is:** beside every address (the Alert Explorer, an
   alert's panel, the TLS Fingerprints page) its name, when something says
   who it is: a lab device's name given in the dashboard ("name it" or

@@ -1,21 +1,32 @@
 // One lab device on one page (/device): choose a device and the time, and
-// see in boxes its activity (alerts over time), who it talked to most,
-// its alerts (each rule, how many from it and to it, each a way into the
-// Alert Explorer), its apps (as Snort's OpenAppID and its TLS fingerprints
-// name them) and the TLS fingerprints it used (ids/devices.py).
-import { type ReactNode } from "react";
+// see its alerts (from it, to it, the last), its activity (alerts over
+// time), side by side who it talked to most, its apps (as Snort's OpenAppID
+// and its TLS fingerprints name them, each tagged with which) and the
+// services its TLS connections went to in the time, each with when it last
+// reached one, then its alerts (each rule, how
+// many from it and to it, each a way into the Alert Explorer, and its
+// newest) and the TLS
+// fingerprints it used (ids/devices.py). A ring in the corner fills until
+// the next update.
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EngineIcon } from "./AlertExplorer";
 import type { SearchRequest } from "./AlertExplorer";
 import { Who, WhoTag, whoText } from "./DeviceName";
 import { LineChart } from "./LineChart";
-import { NAMES, byEngine, count, useApi, useNow, useRemembered, type DeviceData, type DevicePage, type Options } from "./api";
+import { NAMES, byEngine, count, useApi, useNow, useRemembered, type DeviceData, type DevicePage, type DeviceService, type Options } from "./api";
 import { Tile } from "./Overview";
 import { FingerprintTable } from "./TlsFingerprints";
 import { clock, hourLabel, minuteLabel } from "./time";
 
-// The stored alerts change by the second; a minute is enough for a summary.
-const REFRESH_MS = 60_000;
-const CHART_HEIGHT = 176;
+// The stored alerts change by the second; the page updates every 30 seconds.
+const REFRESH_MS = 30_000;
+// An update this late (after its 30 seconds) turns the ring.
+const LATE_MS = 2_000;
+// The chart's frame (.chart): its border and padding across and down.
+const FRAME_X = 22;
+const FRAME_Y = 10;
+// The chart is never shorter than this, as when it is under its tiles on a phone.
+const MIN_CHART_HEIGHT = 110;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
@@ -43,67 +54,150 @@ export function rangeFor(windowMs: number, ranges: Options["time_ranges"]): stri
   return holding[0]?.label ?? "";
 }
 
-/** What its TLS fingerprints name: each program once, with the connections
- * of its fingerprints (counted since recording started), and the services
- * of the sites they went to, each once. */
-export function fingerprintApps(device: DeviceData): {
-  programs: { name: string; connections: number }[];
-  services: string[];
-} {
-  const programs = new Map<string, number>();
-  const services = new Set<string>();
-  for (const row of device.fingerprints) {
-    const program = row.app || row.known_app?.name;
-    if (program) programs.set(program, (programs.get(program) ?? 0) + row.connections);
-    for (const group of row.services) if (group.name && group.name !== program) services.add(group.name);
-  }
-  return {
-    programs: [...programs].map(([name, connections]) => ({ name, connections })).sort((a, b) => b.connections - a.connections),
-    services: [...services].sort((a, b) => a.localeCompare(b)),
-  };
+/** An app on the device, with where its name came from: Snort's App ID on
+ * its alerts, or the program its TLS fingerprints name. */
+export interface DeviceApp {
+  name: string;
+  by: "Snort" | "TLS";
+  /** Its alerts (Snort), or its fingerprints' connections (TLS). */
+  count: number;
+  /** Its newest alert (Snort), or when one of its fingerprints was last used (TLS). */
+  last_ms: number;
 }
 
-function Box({ title, children, wide = false }: { title: ReactNode; children: ReactNode; wide?: boolean }) {
+/** The newest first; the same time by name. */
+function newestFirst<T extends { name: string; last_ms: number }>(items: T[]): T[] {
+  return items.sort((a, b) => b.last_ms - a.last_ms || a.name.localeCompare(b.name));
+}
+
+/** The programs its TLS fingerprints name, each once, with the connections
+ * of its fingerprints (counted since recording started) and when one of
+ * them was last used, the newest first. */
+export function fingerprintPrograms(device: DeviceData): DeviceApp[] {
+  const programs = new Map<string, DeviceApp>();
+  for (const row of device.fingerprints) {
+    const program = row.app || row.known_app?.name;
+    if (program) {
+      const app = programs.get(program) ?? { name: program, by: "TLS", count: 0, last_ms: 0 };
+      app.count += row.connections;
+      app.last_ms = Math.max(app.last_ms, row.last_seen_ms);
+      programs.set(program, app);
+    }
+  }
+  return newestFirst([...programs.values()]);
+}
+
+/** Its apps in one list: the names Snort's App ID gave its alerts and the
+ * programs its TLS fingerprints name, each tagged with which, the newest first. */
+export function deviceApps(device: DeviceData): DeviceApp[] {
+  return newestFirst([
+    ...device.apps.map((app): DeviceApp => ({ name: app.name, by: "Snort", count: app.alerts, last_ms: app.last_ms })),
+    ...fingerprintPrograms(device),
+  ]);
+}
+
+/** The services it reached in the window, each with when it last reached
+ * one of its sites, the newest first; one named like one of its programs
+ * is left out, as the Apps box has it. */
+export function deviceServices(device: DeviceData): DeviceService[] {
+  const programs = new Set(fingerprintPrograms(device).map((app) => app.name));
+  return (device.services ?? []).filter((service) => !programs.has(service.name));
+}
+
+/** A box; a fixed one keeps one height and scrolls inside. */
+function Box({
+  title,
+  children,
+  wide = false,
+  fixed = false,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  wide?: boolean;
+  fixed?: boolean;
+}) {
   return (
     <section className={wide ? "device-box wide" : "device-box"}>
       <h3>{title}</h3>
-      {children}
+      {fixed ? <div className="box-scroll">{children}</div> : children}
     </section>
   );
 }
 
+/** A ring that fills over the time to the next update, and turns while an
+ * update is late or the first one hasn't come. */
+function NextUpdate({ receivedMs, now }: { receivedMs: number | null; now: number }) {
+  const late = receivedMs === null || now - receivedMs > REFRESH_MS + LATE_MS;
+  const title = receivedMs === null || late
+    ? "Updating…"
+    : `Updates every ${REFRESH_MS / 1000} seconds; the last at ${clock(receivedMs, now)}`;
+  return (
+    <span className={late ? "next-update late" : "next-update"} title={title} role="img" aria-label={title}>
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <circle className="track" cx="10" cy="10" r="7" />
+        {/* A new answer starts the fill again. */}
+        <circle key={receivedMs ?? 0} className="fill" cx="10" cy="10" r="7" style={{ animationDuration: `${REFRESH_MS}ms` }} />
+      </svg>
+    </span>
+  );
+}
+
+/** An element's size on the page, in whole pixels, kept up to date. */
+function useSize<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = Math.round(entry.contentRect.width);
+      const height = Math.round(entry.contentRect.height);
+      setSize((previous) => (previous?.width === width && previous.height === height ? previous : { width, height }));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, size] as const;
+}
+
+/** Its alerts over the time, in the top row beside its tiles: drawn at the
+ * size the row leaves it, so it is as tall as the tiles. */
 function Activity({ device, page }: { device: DeviceData; page: DevicePage }) {
+  const [ref, size] = useSize<HTMLDivElement>();
   const ticks = chartTicks(page.end_ms - page.start_ms);
   const minutes = device.chart.step_ms / MINUTE;
   const per = minutes >= 60 ? `${minutes / 60} h` : minutes >= 1 ? `${minutes} min` : `${device.chart.step_ms / 1000} s`;
   return (
-    <Box title="Activity" wide>
-      <LineChart
-        startMs={device.chart.start_ms}
-        stepMs={device.chart.step_ms}
-        domain={[page.start_ms, page.end_ms]}
-        tickEveryMs={ticks.every}
-        tickLabel={ticks.label}
-        off={device.chart.off}
-        height={CHART_HEIGHT}
-        yLabel={`Its alerts per ${per}`}
-        series={byEngine(device.chart.alerts).map(([engine, values]) => ({
-          name: NAMES[engine],
-          values,
-          color: `var(--${engine})`,
-        }))}
-      />
-      <p className="muted">Its alerts per {per}, from it and to it.</p>
-    </Box>
+    <div className="device-activity" ref={ref}>
+      {size && size.width > FRAME_X && (
+        <LineChart
+          startMs={device.chart.start_ms}
+          stepMs={device.chart.step_ms}
+          domain={[page.start_ms, page.end_ms]}
+          tickEveryMs={ticks.every}
+          tickLabel={ticks.label}
+          off={device.chart.off}
+          width={size.width - FRAME_X}
+          height={Math.max(MIN_CHART_HEIGHT, size.height - FRAME_Y)}
+          yLabel={`Its alerts per ${per}`}
+          legend={`Activity: its alerts per ${per}, from it and to it`}
+          series={byEngine(device.chart.alerts).map(([engine, values]) => ({
+            name: NAMES[engine],
+            values,
+            color: `var(--${engine})`,
+          }))}
+        />
+      )}
+    </div>
   );
 }
 
 function Peers({ device }: { device: DeviceData }) {
   return (
-    <Box title="Talked to most">
+    <Box title="Talked to most" fixed>
       {device.peers.length ? (
         <div className="table-wrap">
-          <table>
+          <table className="device-peers">
             <thead>
               <tr>
                 <th>Address</th>
@@ -129,7 +223,17 @@ function Peers({ device }: { device: DeviceData }) {
   );
 }
 
-function Alerts({ device, range, onShowAlerts }: { device: DeviceData; range: string; onShowAlerts: ShowAlerts }) {
+function Alerts({
+  device,
+  range,
+  now,
+  onShowAlerts,
+}: {
+  device: DeviceData;
+  range: string;
+  now: number;
+  onShowAlerts: ShowAlerts;
+}) {
   const address = device.address;
   // A count that opens the Alert Explorer on those alerts.
   const shown = (value: number, request: Omit<SearchRequest, "at">, title: string) =>
@@ -159,7 +263,7 @@ function Alerts({ device, range, onShowAlerts }: { device: DeviceData; range: st
       }
     >
       {device.rules.length ? (
-        <div className="table-wrap">
+        <div className="table-wrap alerts-scroll">
           <table className="device-rules">
             <thead>
               <tr>
@@ -168,6 +272,7 @@ function Alerts({ device, range, onShowAlerts }: { device: DeviceData; range: st
                 <th className="number">From it</th>
                 <th className="number">To it</th>
                 <th>Message</th>
+                <th className="when">Last</th>
               </tr>
             </thead>
             <tbody>
@@ -188,6 +293,9 @@ function Alerts({ device, range, onShowAlerts }: { device: DeviceData; range: st
                     <td className="message" title={rule.message}>
                       {rule.message}
                     </td>
+                    <td className="when" title="Its newest alert on this device">
+                      {clock(rule.last_ms, now)}
+                    </td>
                   </tr>
                 );
               })}
@@ -201,17 +309,56 @@ function Alerts({ device, range, onShowAlerts }: { device: DeviceData; range: st
   );
 }
 
-function Apps({ device }: { device: DeviceData }) {
-  const fromTls = fingerprintApps(device);
+const SOURCE_WORDS: Record<DeviceApp["by"], string> = {
+  Snort: "Named by Snort's App ID on its alerts",
+  TLS: "Named by its TLS fingerprint (Suricata's JA4)",
+};
+
+function Apps({ device, now }: { device: DeviceData; now: number }) {
+  const apps = deviceApps(device);
   return (
-    <Box title="Apps">
-      <h4>Named by Snort&apos;s App ID</h4>
-      {device.apps.length ? (
-        <ul className="device-apps">
-          {device.apps.map((app) => (
-            <li key={app.name}>
-              <strong>{app.name}</strong> <span className="muted">
-                {count(app.alerts)} alert{app.alerts === 1 ? "" : "s"}
+    <Box title="Apps" fixed>
+      {apps.length ? (
+        <ul className="device-list">
+          {apps.map((app) => {
+            const unit = app.by === "Snort" ? "alert" : "connection";
+            return (
+              <li key={`${app.by}:${app.name}`}>
+                <span>
+                  <strong>{app.name}</strong>{" "}
+                  <span className={`source-tag ${app.by.toLowerCase()}`} title={SOURCE_WORDS[app.by]}>
+                    {app.by}
+                  </span>{" "}
+                  <span className="muted">
+                    {count(app.count)} {unit}
+                    {app.count === 1 ? "" : "s"}
+                  </span>
+                </span>
+                <span className="when" title="Last seen">
+                  {clock(app.last_ms, now)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="muted">None in this time.</p>
+      )}
+    </Box>
+  );
+}
+
+function Services({ device, now }: { device: DeviceData; now: number }) {
+  const services = deviceServices(device);
+  return (
+    <Box title="Services" fixed>
+      {services.length ? (
+        <ul className="device-list">
+          {services.map((service) => (
+            <li key={service.name}>
+              <span>{service.name}</span>
+              <span className="when" title="When it last reached one of its sites">
+                {clock(service.last_ms, now)}
               </span>
             </li>
           ))}
@@ -219,22 +366,6 @@ function Apps({ device }: { device: DeviceData }) {
       ) : (
         <p className="muted">None in this time.</p>
       )}
-      <h4>Programs named by its TLS fingerprints</h4>
-      {fromTls.programs.length ? (
-        <ul className="device-apps">
-          {fromTls.programs.map((app) => (
-            <li key={app.name}>
-              <strong>{app.name}</strong> <span className="muted">
-                {count(app.connections)} connection{app.connections === 1 ? "" : "s"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted">None in this time.</p>
-      )}
-      <h4>Services its TLS connections went to</h4>
-      {fromTls.services.length ? <p>{fromTls.services.join(" · ")}</p> : <p className="muted">None in this time.</p>}
     </Box>
   );
 }
@@ -254,7 +385,7 @@ export function Devices({
     options.default_top_rules_length,
     options.export_lengths,
   );
-  const { data, error } = useApi<DevicePage>("/device", { address, length }, onUnauthorized, REFRESH_MS);
+  const { data, error, receivedMs } = useApi<DevicePage>("/device", { address, length }, onUnauthorized, REFRESH_MS);
   const now = useNow();
   const device = data?.device ?? null;
   const devices = data?.devices ?? [];
@@ -287,6 +418,7 @@ export function Devices({
             ))}
           </select>
         </label>
+        <NextUpdate receivedMs={receivedMs} now={now} />
       </div>
       {error && <p className="error">{error}</p>}
       {!data && !error && <p className="muted">Loading…</p>}
@@ -332,30 +464,48 @@ export function Devices({
           <p className="device-title">
             <Who key={device.address} endpoint={device.address} who={device.name} />
           </p>
-          <div className="tiles">
-            <Tile
-              label="Alerts"
-              value={count(sum("alerts"))}
-              details={both ? [totals.map(([engine, value]) => `${NAMES[engine]} ${count(value.alerts)}`).join(" · ")] : []}
-            />
-            <Tile label="From it" value={count(sum("from"))} />
-            <Tile label="To it" value={count(sum("to"))} />
-            <Tile
-              label="TLS fingerprints"
-              value={count(device.fingerprints.length)}
-              details={device.fingerprints.length ? [`${count(connections)} connection${connections === 1 ? "" : "s"} in all`] : []}
-            />
-            <Tile
-              label="Last alert"
-              value={device.last_ms === null ? "–" : clock(device.last_ms, now)}
-              details={device.first_ms === null ? [] : [`first ${clock(device.first_ms, now)}`]}
-            />
+          {/* The top row: its tiles one above the other, its activity beside them. */}
+          <div className="device-top">
+            <div className="tiles">
+              {/* Its alerts, from it and to it in brackets, and its last and first. */}
+              <div className="tile">
+                <div className="tile-label">Alerts</div>
+                <div className="tile-value">
+                  {count(sum("alerts"))}{" "}
+                  <span className="tile-aside">
+                    (from it {count(sum("from"))} · to it {count(sum("to"))})
+                  </span>
+                </div>
+                {both && (
+                  <div className="tile-detail">
+                    {totals.map(([engine, value]) => `${NAMES[engine]} ${count(value.alerts)}`).join(" · ")}
+                  </div>
+                )}
+                {device.last_ms !== null && (
+                  <div className="tile-detail">
+                    last {clock(device.last_ms, now)}
+                    {device.first_ms !== null && ` · first ${clock(device.first_ms, now)}`}
+                  </div>
+                )}
+              </div>
+              <Tile
+                label="TLS fingerprints"
+                value={count(device.fingerprints.length)}
+                details={device.fingerprints.length ? [`${count(connections)} connection${connections === 1 ? "" : "s"} in all`] : []}
+              />
+            </div>
+            <Activity device={device} page={data} />
           </div>
           <div className="device-boxes">
-            <Activity device={device} page={data} />
             <Peers device={device} />
-            <Apps device={device} />
-            <Alerts device={device} range={rangeFor(data.end_ms - data.start_ms, options.time_ranges)} onShowAlerts={onShowAlerts} />
+            <Apps device={device} now={now} />
+            <Services device={device} now={now} />
+            <Alerts
+              device={device}
+              range={rangeFor(data.end_ms - data.start_ms, options.time_ranges)}
+              now={now}
+              onShowAlerts={onShowAlerts}
+            />
             <Box title="TLS fingerprints" wide>
               {device.fingerprints.length ? (
                 <>

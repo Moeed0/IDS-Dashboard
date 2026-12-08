@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -11,7 +12,7 @@ from ids.device_names import set_name
 from ids.devices import chart_step_ms, device_screen, is_device
 from ids.schema import ensure_schema
 from ids.tls_fingerprints import fingerprint_list, handshake, record_handshakes
-from test_tls_fingerprints import _events
+from test_tls_fingerprints import _events, _intel_db
 
 HOUR = 3_600_000
 PHONE = "192.168.50.120"
@@ -123,10 +124,16 @@ def test_a_device_page_has_its_alerts_activity_apps_and_fingerprints(lab):
         "suricata", "2009208", 3, 1, 2,
     )
     assert {rule["rule"] for rule in device["rules"]} == {"2009208", "59597", "65062", "116:444"}
+    # Each rule with when its newest alert was.
+    assert first["last_ms"] == now - 8 * 60_000
+    assert {rule["rule"]: rule["last_ms"] for rule in device["rules"]}["116:444"] == now - 5 * 60_000
     assert device["peers"][0] == {"address": "128.14.7.214", "alerts": 3}
     assert {"address": "192.168.50.1", "alerts": 1} in device["peers"]
+    # Each app with when its newest alert was.
     assert device["apps"] == [
-        {"name": "Facebook", "alerts": 1}, {"name": "IGMP", "alerts": 1}, {"name": "NTP", "alerts": 1},
+        {"name": "Facebook", "alerts": 1, "last_ms": now - 7 * 60_000},
+        {"name": "IGMP", "alerts": 1, "last_ms": now - 5 * 60_000},
+        {"name": "NTP", "alerts": 1, "last_ms": now - 6 * 60_000},
     ]
     chart = device["chart"]
     assert chart["step_ms"] == 30 * 60_000
@@ -134,6 +141,52 @@ def test_a_device_page_has_its_alerts_activity_apps_and_fingerprints(lab):
     assert len(chart["alerts"]["snort"]) == len(chart["alerts"]["suricata"]) <= 50
     # Its fingerprints only, used in the window.
     assert device["fingerprints"] and {row["device"] for row in device["fingerprints"]} == {PHONE}
+
+
+def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
+    path, now = lab
+    shakes = [
+        # YouTube's two sites: the service once, at the newer.
+        (now - 20 * 60_000, "www.youtube.com"),
+        (now - 3 * 60_000, "i.ytimg.com"),
+        (now - 9 * 60_000, "www.google.com"),
+        (now - 9 * 60_000, "www.instagram.com"),
+        # Again before the window: its last time is the one shown.
+        (now - 3 * HOUR, "www.google.com"),
+        # Of no known service: left out.
+        (now - 1 * 60_000, "api.unknown.test"),
+        # Only before the window: left out.
+        (now - 2 * HOUR, "www.whatsapp.net"),
+    ]
+    with closing(sqlite3.connect(path)) as conn:
+        record_handshakes(conn, [
+            {"device": PHONE, "fingerprint": "t13d_test", "ja4": "t13d_test", "protocol": "tls",
+             "site": site, "server": "203.0.113.5", "time_ms": time}
+            for time, site in shakes
+        ])
+        conn.commit()
+
+    device = device_screen(path, PHONE, length="1 hour", now_ms=now, intel_db=_intel_db(tmp_path))["device"]
+
+    # The newest first, the same time by name.
+    assert device["services"] == [
+        {"name": "YouTube", "last_ms": now - 3 * 60_000},
+        {"name": "Google", "last_ms": now - 9 * 60_000},
+        {"name": "Instagram", "last_ms": now - 9 * 60_000},
+    ]
+
+
+def test_a_database_from_before_the_device_sites_has_no_services(lab, tmp_path):
+    path, now = lab
+    intel_db = _intel_db(tmp_path)
+    # The fixture's handshakes: .120 reached www.example.com.
+    assert [service["name"] for service in device_screen(
+        path, PHONE, length="1 day", now_ms=now, intel_db=intel_db
+    )["device"]["services"]] == ["Example"]
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("DROP TABLE tls_device_sites")
+
+    assert device_screen(path, PHONE, length="1 day", now_ms=now, intel_db=intel_db)["device"]["services"] == []
 
 
 def test_an_ipv6_address_has_no_device_page(lab):

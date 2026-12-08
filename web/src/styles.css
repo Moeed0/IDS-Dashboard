@@ -1428,9 +1428,79 @@ tr.ruled-off td {
   border-radius: 4px;
 }
 
-/* Devices: one lab device's boxes, two side by side, the wide ones across. */
+/* Devices: one lab device's boxes, three side by side, the wide ones across. */
 .devices .section-head h2 {
   margin-top: 0;
+}
+
+/* The ring in the corner: it fills until the next update, and turns while
+   an update is late. */
+.next-update {
+  margin-left: auto;
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+}
+
+.next-update svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.next-update circle {
+  fill: none;
+  stroke-width: 3;
+}
+
+.next-update .track {
+  stroke: var(--grid);
+}
+
+.next-update .fill {
+  stroke: var(--accent);
+  stroke-dasharray: 44;
+  stroke-dashoffset: 44;
+  animation-name: next-update;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes next-update {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.next-update.late .fill {
+  animation: none;
+  stroke-dashoffset: 30;
+}
+
+.next-update.late svg {
+  animation: turning 1s linear infinite;
+}
+
+@keyframes turning {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .next-update.late svg {
+    animation: none;
+  }
+}
+
+/* Its alerts tile: from it and to it in brackets after the count. */
+.tile-aside {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .devices .section-head select {
@@ -1447,9 +1517,35 @@ tr.ruled-off td {
   font-weight: 600;
 }
 
+/* The top row: its two tiles one above the other in the first column, its
+   activity across the other two, as tall as the tiles (the chart is drawn
+   to the size the row leaves it, so it doesn't make the row taller). */
+.device-top {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 6px;
+}
+
+.device-top .tiles {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+
+.device-activity {
+  grid-column: span 2;
+  position: relative;
+  min-height: 130px;
+}
+
+.device-activity .chart {
+  position: absolute;
+  inset: 0;
+}
+
 .device-boxes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-top: 12px;
 }
@@ -1466,20 +1562,82 @@ tr.ruled-off td {
   font-size: 15px;
 }
 
-.device-box h4 {
-  font-size: 13px;
-  margin: 10px 0 4px;
-}
-
 .device-box .box-links {
   font-size: 13px;
   font-weight: normal;
 }
 
-.device-apps {
+/* Who it talked to, its apps and its services: one height, scrolling inside,
+   with room on the right so a scrollbar drawn over the list (Firefox on
+   Ubuntu) doesn't cover the times and counts. */
+.device-box .box-scroll {
+  height: 280px;
+  overflow-y: auto;
+  padding-right: 12px;
+}
+
+/* Who it talked to: a long name goes under its address in a narrow box. */
+.device-peers td:first-child {
+  white-space: normal;
+}
+
+/* Its alerts below them: scrolling inside, the headings kept in view. */
+.device-box .alerts-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.alerts-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+/* Its apps and services, each with when it was last seen on the right. */
+.device-list {
   margin: 0;
-  padding-left: 18px;
-  columns: 2;
+  padding: 0;
+  list-style: none;
+}
+
+.device-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--grid);
+}
+
+.device-list li:last-child {
+  border-bottom: 0;
+}
+
+.device-list .when {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Where an app's name came from: Snort's App ID, or its TLS fingerprint
+   (Suricata's), framed in the engine's colour. */
+.source-tag {
+  padding: 0 5px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.source-tag.snort {
+  border-color: var(--snort);
+}
+
+.source-tag.tls {
+  border-color: var(--suricata);
 }
 
 .device-rules th.engine,
@@ -1490,6 +1648,20 @@ tr.ruled-off td {
   white-space: nowrap;
 }
 
+/* When each rule's newest alert was, on the right like the apps' times. */
+.device-rules th.when,
+.device-rules td.when {
+  width: 1px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.device-rules td.when {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .device-rules td.message {
   white-space: nowrap;
   overflow: hidden;
@@ -1498,7 +1670,12 @@ tr.ruled-off td {
 }
 
 @media (max-width: 900px) {
+  .device-top,
   .device-boxes {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .device-activity {
+    grid-column: auto;
   }
 }

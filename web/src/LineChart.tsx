@@ -1,5 +1,6 @@
 // A line chart of counts per time step, one line per series: 2px lines, the
-// series named at their ends, and a crosshair with the values. Given a
+// series named at their ends (or, for a short chart, in a legend along the
+// top), and a crosshair with the values. Given a
 // domain it shows that span of time instead of the series' own, so a chart
 // whose domain follows the clock moves with it. Times the machine was off
 // are shaded, and the lines leave out the steps wholly inside them instead
@@ -15,9 +16,15 @@ export interface Series {
   color: string;
 }
 
+// The drawing's width when none is given: it then scales with the page.
 const WIDTH = 960;
+// Narrower than this, a legend leaves out its caption.
+const CAPTION_WIDTH = 560;
 const MARGIN = { top: 12, right: 84, bottom: 30, left: 48 };
-const PLOT_WIDTH = WIDTH - MARGIN.left - MARGIN.right;
+// With a legend along the top, the lines need no room at their ends.
+const LEGEND_MARGIN = { ...MARGIN, top: 24, right: 16 };
+// Each series' place in the legend, from the right.
+const LEGEND_SLOT = 96;
 // Only one chart is on a screen.
 const CLIP_ID = "chart-plot";
 
@@ -45,13 +52,15 @@ export function LineChart({
   tickEveryMs = 3 * 60 * 60 * 1000,
   tickLabel = hourLabel,
   off = [],
+  legend,
+  width = WIDTH,
 }: {
   startMs: number;
   stepMs: number;
   series: Series[];
   /** What the values count, for screen readers. */
   yLabel: string;
-  /** For a drawing 960 wide; it scales with the page's width. */
+  /** For a drawing `width` wide; it scales with the page's width. */
   height?: number;
   /** The span of time shown, [from, to]; points outside it are cut off. */
   domain?: [number, number];
@@ -60,7 +69,15 @@ export function LineChart({
   tickLabel?: (ms: number) => string;
   /** When the machine was off, as [from, to]. */
   off?: [number, number][];
+  /** A caption for the top left: the series are then named in a legend at
+   * the top right instead of at their ends. */
+  legend?: string;
+  /** The drawing's width: the chart's width on the page, to draw it at its
+   * real size (its text then doesn't grow or shrink with the page). */
+  width?: number;
 }) {
+  const margin = legend === undefined ? MARGIN : LEGEND_MARGIN;
+  const plotWidth = width - margin.left - margin.right;
   // Where the pointer is across the plot, from 0 to 1.
   const [hover, setHover] = useState<number | null>(null);
   const steps = Math.max(0, ...series.map((line) => line.values.length));
@@ -68,7 +85,7 @@ export function LineChart({
 
   const timeAt = (index: number) => startMs + index * stepMs;
   const [from, to] = domain ?? [startMs, timeAt(Math.max(0, steps - 1))];
-  const plotHeight = height - MARGIN.top - MARGIN.bottom;
+  const plotHeight = height - margin.top - margin.bottom;
   // At most 3 grid lines on a small chart and 5 on a tall one; the top line
   // is the first at or above the highest count.
   const highest = Math.max(1, ...series.flatMap((line) => line.values));
@@ -76,8 +93,8 @@ export function LineChart({
   const spaces = Math.ceil(highest / spacing);
   const top = spaces * spacing;
   const gridLines = Array.from({ length: spaces + 1 }, (_, index) => index * spacing);
-  const x = (ms: number) => MARGIN.left + (to > from ? ((ms - from) / (to - from)) * PLOT_WIDTH : PLOT_WIDTH / 2);
-  const y = (value: number) => MARGIN.top + plotHeight - (value / top) * plotHeight;
+  const x = (ms: number) => margin.left + (to > from ? ((ms - from) / (to - from)) * plotWidth : plotWidth / 2);
+  const y = (value: number) => margin.top + plotHeight - (value / top) * plotHeight;
   // A step wholly inside a time the machine was off has no count to show.
   const offAt = (index: number) =>
     off.some(([offFrom, offTo]) => offFrom <= timeAt(index) && timeAt(index) + stepMs <= offTo);
@@ -102,9 +119,9 @@ export function LineChart({
   const firstTick = Math.ceil((from + PKT_OFFSET_MS) / tickEveryMs) * tickEveryMs - PKT_OFFSET_MS;
   for (let ms = firstTick; ms <= to; ms += tickEveryMs) ticks.push(ms);
   // Each line's name at its end, while that is in view: the higher line's
-  // above it, the lower one's below.
+  // above it, the lower one's below. A legend names them instead.
   const ends = series
-    .filter((line) => line.values.length && timeAt(line.values.length - 1) >= from)
+    .filter((line) => legend === undefined && line.values.length && timeAt(line.values.length - 1) >= from)
     .map((line) => ({
       name: line.name,
       ms: timeAt(line.values.length - 1),
@@ -128,22 +145,22 @@ export function LineChart({
   return (
     <figure className="chart">
       <svg
-        viewBox={`0 0 ${WIDTH} ${height}`}
+        viewBox={`0 0 ${width} ${height}`}
         role="img"
         aria-label={`${yLabel}: ${series.map((line) => line.name).join(" and ")}`}
       >
         {domain && (
           <defs>
             <clipPath id={CLIP_ID}>
-              <rect x={MARGIN.left} y={0} width={PLOT_WIDTH} height={height} />
+              <rect x={margin.left} y={0} width={plotWidth} height={height} />
             </clipPath>
           </defs>
         )}
         {bands.map(([left, right]) => (
           <g key={left}>
-            <rect className="off-band" x={left} y={MARGIN.top} width={right - left} height={plotHeight} />
+            <rect className="off-band" x={left} y={margin.top} width={right - left} height={plotHeight} />
             {right - left >= 28 && (
-              <text className="off-label" x={(left + right) / 2} y={MARGIN.top + 14} textAnchor="middle">
+              <text className="off-label" x={(left + right) / 2} y={margin.top + 14} textAnchor="middle">
                 Off
               </text>
             )}
@@ -151,14 +168,14 @@ export function LineChart({
         ))}
         {gridLines.map((value) => (
           <g key={value}>
-            <line className="grid" x1={MARGIN.left} x2={MARGIN.left + PLOT_WIDTH} y1={y(value)} y2={y(value)} />
-            <text className="axis" x={MARGIN.left - 8} y={y(value)} textAnchor="end" dominantBaseline="middle">
+            <line className="grid" x1={margin.left} x2={margin.left + plotWidth} y1={y(value)} y2={y(value)} />
+            <text className="axis" x={margin.left - 8} y={y(value)} textAnchor="end" dominantBaseline="middle">
               {count(value)}
             </text>
           </g>
         ))}
         {ticks.map((ms) => (
-          <text key={ms} className="axis" x={x(ms)} y={height - MARGIN.bottom + 20} textAnchor="middle">
+          <text key={ms} className="axis" x={x(ms)} y={height - margin.bottom + 20} textAnchor="middle">
             {tickLabel(ms)}
           </text>
         ))}
@@ -174,6 +191,26 @@ export function LineChart({
             />
           ))}
         </g>
+        {legend !== undefined && (
+          <g>
+            {width >= CAPTION_WIDTH && (
+              <text className="axis" x={margin.left} y={14}>
+                {legend}
+              </text>
+            )}
+            {series.map((line, index) => {
+              const left = width - margin.right - (series.length - index) * LEGEND_SLOT;
+              return (
+                <g key={line.name}>
+                  <line x1={left} x2={left + 16} y1={10} y2={10} strokeWidth={2} style={{ stroke: line.color }} />
+                  <text className="end-label" x={left + 22} y={14}>
+                    {line.name}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
         {ends.map((end, position) => (
           <text
             key={end.name}
@@ -190,8 +227,8 @@ export function LineChart({
               className="crosshair"
               x1={x(timeAt(hovered))}
               x2={x(timeAt(hovered))}
-              y1={MARGIN.top}
-              y2={MARGIN.top + plotHeight}
+              y1={margin.top}
+              y2={margin.top + plotHeight}
             />
             {reached.map((line) => (
               <circle
@@ -206,9 +243,9 @@ export function LineChart({
           </>
         )}
         <rect
-          x={MARGIN.left}
-          y={MARGIN.top}
-          width={PLOT_WIDTH}
+          x={margin.left}
+          y={margin.top}
+          width={plotWidth}
           height={plotHeight}
           fill="transparent"
           onPointerMove={onPointerMove}
@@ -219,8 +256,8 @@ export function LineChart({
         <div
           className="tooltip"
           style={{
-            left: `${(x(timeAt(hovered)) / WIDTH) * 100}%`,
-            transform: x(timeAt(hovered)) > WIDTH * 0.7 ? "translateX(calc(-100% - 12px))" : "translateX(12px)",
+            left: `${(x(timeAt(hovered)) / width) * 100}%`,
+            transform: x(timeAt(hovered)) > width * 0.7 ? "translateX(calc(-100% - 12px))" : "translateX(12px)",
           }}
         >
           <strong>{stamp(timeAt(hovered))}</strong>
