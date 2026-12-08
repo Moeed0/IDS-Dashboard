@@ -137,7 +137,9 @@ network interface (afpacket)
   who it is: a lab device's name given in the dashboard ("name it" or
   "rename" beside a lab address; kept in the database, `device_names`), or
   the network that owns an internet address, from iptoasn.com's list in the
-  threat-intel database (Google, Meta). What a multicast or broadcast
+  threat-intel database (Google, Meta; Amazon's cloud, which the list
+  calls "Amazon.com", as Amazon Web Services: the apps it hosts, not
+  Amazon's own). What a multicast or broadcast
   address is for is in the App / Traffic column instead. Nothing is fetched
   from the internet (`src/ids/device_names.py`).
 - **Alert Explorer:** every stored alert, grouped by packet (each alert has

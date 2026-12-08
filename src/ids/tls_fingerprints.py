@@ -65,6 +65,15 @@ _OWNER_SUFFIX_RE = re.compile(
     r"[\s,]+(inc|llc|l\.l\.c|ltd|limited|corporation|corp|co|company|gmbh|s\.?a|b\.?v|ag|plc|pte|pvt|private|srl|s\.?r\.?l|oy|ab|as|kg|sarl|sas|spa|jsc|ojsc|llp|lp)\.?$",
     re.IGNORECASE,
 )
+# Networks whose owner's name in iptoasn.com's list says less than what
+# they are, by AS number: Amazon's cloud is listed as "Amazon.com, Inc.",
+# as its shop is, though the servers there are the many apps it hosts.
+OWNER_NAMES = {
+    7224: "Amazon Web Services",
+    8987: "Amazon Web Services",
+    14618: "Amazon Web Services",
+    16509: "Amazon Web Services",
+}
 # The intel database's sources of program names, as the page names them.
 PROGRAM_SOURCES = {
     "foxio_ja4plus_mapping": "FoxIO's JA4+ mapping",
@@ -458,7 +467,7 @@ class Intel:
                 (key,),
             ).fetchone()
             self._owners[key] = {
-                "name": owner_name(row[3]),
+                "name": OWNER_NAMES.get(row[1]) or owner_name(row[3]),
                 "asn": row[1],
                 "country": row[2],
                 "description": row[3],

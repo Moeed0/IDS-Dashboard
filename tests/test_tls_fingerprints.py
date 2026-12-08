@@ -306,6 +306,7 @@ def _site_list(tmp_path):
 IP_OWNERS = (
     "1.0.1.0\t1.0.3.255\t0\tNone\tNot routed\n"
     "57.144.0.0\t57.144.255.255\t32934\tUS\tFACEBOOK - Facebook, Inc.\n"
+    "13.224.0.0\t13.224.255.255\t16509\tUS\tAMAZON-02 - Amazon.com, Inc.\n"
     "98.98.128.0\t98.98.191.255\t21859\tUS\tZEN-ECN - Zenlayer Inc\n"
     "162.62.0.0\t162.62.127.255\t132203\tCN\tTENCENT-NET-AP-CN - Tencent Building, Kejizhongyi Avenue\n"
     "2a03:2880::\t2a03:2880:ffff:ffff:ffff:ffff:ffff:ffff\t32934\tUS\tFACEBOOK - Facebook, Inc.\n"
@@ -335,7 +336,7 @@ def _intel_db(tmp_path):
     # youtube 5, google 3, connectivity-check 1, google-play 1, example 1, instagram 1;
     # the category and geolocation lists, include:, keyword: and regexp: left out.
     # The not-routed range and the broken line left out.
-    assert counts == {"tls_fingerprint_intel": 7, "site_services": 13, "ip_owners": 4}
+    assert counts == {"tls_fingerprint_intel": 7, "site_services": 13, "ip_owners": 5}
     return db
 
 
@@ -532,6 +533,8 @@ def test_an_address_no_handshake_went_to_is_named_by_its_owner(tmp_path):
         "description": "TENCENT-NET-AP-CN - Tencent Building, Kejizhongyi Avenue",
     }
     assert intel.owner("2a03:2880:f12f:0083:face:b00c:0000:25de")["name"] == "Facebook"
+    # Amazon's cloud by its own name, not its owner's ("Amazon.com").
+    assert intel.owner("13.224.236.122")["name"] == "Amazon Web Services"
     # Between ranges, not routed, private, or not an address: no owner.
     for value in ("98.98.192.1", "1.0.2.1", "192.168.50.165", "x"):
         assert intel.owner(value) is None
