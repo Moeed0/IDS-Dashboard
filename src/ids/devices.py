@@ -2,7 +2,9 @@
 and for the one chosen, over the window, its alerts (each rule, how many
 were from it and to it), its activity (alerts per step, by engine, and
 the addresses it talked to most), its apps (as Snort's OpenAppID named its
-connections), the services it reached (by the sites its TLS connections
+connections, and the programs its TLS fingerprints name, each with the
+minutes it was in use: with an alert, or with a connection opened), the
+services it reached (by the sites its TLS connections
 named, each with when it last reached one) and the TLS fingerprints it used
 (ids/tls_fingerprints.py).
 
@@ -25,7 +27,7 @@ from ids.combined_detections import WINDOW_LENGTHS
 from ids.config import KNOWN_ENGINES
 from ids.device_names import given_names, names_of
 from ids.dashboard_data import rule_name
-from ids.tls_fingerprints import Intel, fingerprint_list
+from ids.tls_fingerprints import MINUTE_MS, Intel, fingerprint_list
 from ids.uptime import off_during
 
 # A chart step for each window: the smallest of these that gives at most
@@ -39,6 +41,13 @@ CHART_POINTS = 60
 RULES_SHOWN = 100
 APPS_SHOWN = 30
 PEERS_SHOWN = 10
+# Up to this many alerts in the window, the device list reads them by
+# time; past it, it counts each address from its own index, which holds
+# every stored alert in a few MB (a day of alerts read by time took 0.2 s,
+# the index 0.02 s).
+LIST_BY_TIME_UP_TO = 5000
+# A device's alerts in the window: what its page is counted from.
+DEVICE_COLUMNS = "engine, gid, sid, rev, msg, src_addr, dst_addr, event_ts_utc, app"
 
 
 def is_device(value: Any) -> bool:
@@ -95,17 +104,23 @@ def _device_list(
     """The lab devices with alerts in the window, a TLS fingerprint or a
     name, the most alerts first."""
     engine_sql, engine_names = _engine_list(engines)
+    values = {"since": since_ms, **engine_names}
+    in_window = conn.execute(
+        f"SELECT COUNT(*) FROM alerts WHERE event_ts_utc >= :since AND {engine_sql}", values
+    ).fetchone()[0]
+    # Many alerts: each side from its own index (address, engine, time),
+    # without reading the alerts. The "+" keeps SQLite from going by time,
+    # which it does when left to choose.
+    by_index = "+" if in_window > LIST_BY_TIME_UP_TO else ""
     alerts: dict[str, int] = {}
-    # Each side from its own index (address, engine, time), without
-    # reading the alerts.
     for column in ("src_addr", "dst_addr"):
         for address, count in conn.execute(
             f"""
             SELECT {column}, COUNT(*) FROM alerts
-            WHERE event_ts_utc >= :since AND {engine_sql}
+            WHERE {by_index}event_ts_utc >= :since AND {by_index}{engine_sql}
             GROUP BY {column}
             """,
-            {"since": since_ms, **engine_names},
+            values,
         ):
             if is_device(address):
                 key = _short(address)
@@ -158,12 +173,14 @@ def device_screen(
             _device(conn, address, since_ms, now_ms, engines, given, intel_db, off_periods)
             if address else None
         )
+        used = _minutes_used(conn, address, since_ms, now_ms) if device is not None else {}
     if device is not None:
         # The fingerprints it used in the window, the newest first.
         device["fingerprints"] = [
             row for row in fingerprints
             if is_device(row["device"]) and _short(row["device"]) == address and (row["last_seen_ms"] or 0) >= since_ms
         ]
+        device["app_minutes"] = program_minutes(device["fingerprints"], used)
     return {
         "length": length,
         "start_ms": since_ms,
@@ -184,15 +201,30 @@ def _device(
     off_periods: Sequence[tuple[int, int]],
 ) -> dict[str, Any]:
     engine_sql, engine_names = _engine_list(engines)
-    # Its alerts: from it or to it (each from its address index).
     spellings = _spellings(address)
     stored = f"({', '.join(':' + name for name in spellings)})"
-    mine = f"""
-        FROM alerts
-        WHERE (src_addr IN {stored} OR dst_addr IN {stored})
-          AND event_ts_utc >= :since AND event_ts_utc <= :until AND {engine_sql}
-    """
     values = {"since": since_ms, "until": now_ms, **spellings, **engine_names}
+    # Its alerts, from it or to it, read once into a table of this
+    # connection's own that everything below is counted from: each side
+    # from its own address index (address, engine, time). Asked for both
+    # sides at once, SQLite read every alert in the window by time, and
+    # did so for each count.
+    in_window = f"event_ts_utc >= :since AND event_ts_utc <= :until AND {engine_sql}"
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("DROP TABLE IF EXISTS temp.device_alerts")
+    conn.execute(f"CREATE TEMP TABLE device_alerts ({DEVICE_COLUMNS})")
+    conn.execute(
+        f"""
+        INSERT INTO temp.device_alerts
+        SELECT {DEVICE_COLUMNS} FROM alerts
+        WHERE src_addr IN {stored} AND {in_window}
+        UNION ALL
+        SELECT {DEVICE_COLUMNS} FROM alerts
+        WHERE dst_addr IN {stored} AND (src_addr IS NULL OR src_addr NOT IN {stored}) AND {in_window}
+        """,
+        values,
+    )
+    mine = "FROM temp.device_alerts"
 
     totals = {engine: {"alerts": 0, "from": 0, "to": 0} for engine in engines}
     first_ms = last_ms = None
@@ -267,8 +299,8 @@ def _device(
 
     apps = conn.execute(
         f"""
-        SELECT app, COUNT(*) AS alerts, MAX(event_ts_utc)
-        {mine} AND app IS NOT NULL AND TRIM(app) != ''
+        SELECT app, COUNT(*) AS alerts, MAX(event_ts_utc), COUNT(DISTINCT event_ts_utc / {MINUTE_MS})
+        {mine} WHERE app IS NOT NULL AND TRIM(app) != ''
         GROUP BY app
         ORDER BY alerts DESC, app
         LIMIT {APPS_SHOWN}
@@ -300,8 +332,11 @@ def _device(
             {"address": peer, "alerts": count} | ({"name": who[peer]} if peer in who else {})
             for peer, count in peers
         ],
-        # Each with when its newest alert was.
-        "apps": [{"name": str(app).strip(), "alerts": count, "last_ms": last} for app, count, last in apps],
+        # Each with when its newest alert was, and in how many minutes it had one.
+        "apps": [
+            {"name": str(app).strip(), "alerts": count, "last_ms": last, "minutes": minutes}
+            for app, count, last, minutes in apps
+        ],
         "services": services,
     }
 
@@ -333,3 +368,37 @@ def _services(
         if group["name"]
     ]
     return sorted(services, key=lambda service: (-service["last_ms"], service["name"]))
+
+
+def _minutes_used(conn: sqlite3.Connection, address: str, since_ms: int, now_ms: int) -> dict[str, set[int]]:
+    """The minutes in the window the device opened a connection in, for
+    each fingerprint it used; none in a database from before the collector
+    kept them (14 Dec 2026)."""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tls_fingerprint_minutes'"
+    ).fetchone():
+        return {}
+    spellings = _spellings(address)
+    stored = f"({', '.join(':' + name for name in spellings)})"
+    used: dict[str, set[int]] = {}
+    for fingerprint, minute in conn.execute(
+        f"""
+        SELECT fingerprint, minute FROM tls_fingerprint_minutes
+        WHERE minute >= :first AND minute <= :last AND device IN {stored}
+        """,
+        {"first": since_ms // MINUTE_MS, "last": now_ms // MINUTE_MS, **spellings},
+    ):
+        used.setdefault(fingerprint, set()).add(minute)
+    return used
+
+
+def program_minutes(fingerprints: Sequence[dict[str, Any]], used: dict[str, set[int]]) -> dict[str, int]:
+    """For each program its fingerprints name (the name given in the lab,
+    else the threat-intel database's), how many minutes it was in use: the
+    minutes any of its fingerprints opened a connection in, each once."""
+    programs: dict[str, set[int]] = {}
+    for row in fingerprints:
+        program = row.get("app") or (row.get("known_app") or {}).get("name")
+        if program and row["fingerprint"] in used:
+            programs.setdefault(program, set()).update(used[row["fingerprint"]])
+    return {program: len(minutes) for program, minutes in programs.items()}

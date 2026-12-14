@@ -112,20 +112,29 @@ network interface (afpacket)
   engine's: its own priority, else its classtype's (Suricata's
   classification.config, Snort's snort_defaults.lua). The list is made
   from the rule index (`data/lab/rules/rule_list.db`, `src/ids/rule_list.py`)
-  whenever the index is newer, and keeps every rule on in the engines'
+  as the dashboard starts when the index is newer (as after the nightly
+  rule update), and keeps every rule on in the engines'
   config; only the dashboard turns one off.
 - **Devices:** one lab device on one page. Choose a device (each lab
   IPv4 address with alerts, a TLS fingerprint or a name, the most alerts
   first; IPv6 addresses are left out)
   and the time (the last 5 minutes to 7 days), and see: its alerts by
   engine, with how many were from it and to it and its last and first;
-  its activity (its alerts over the time, by engine); side by side, the
-  addresses it talked to most, its apps (Snort's OpenAppID names and the
+  beside them, as short as them, its activity (its alerts over the time,
+  by engine: enough to see its spikes); side by side, each about five
+  rows tall and scrolling inside (so its alerts start on the first
+  screen), the addresses it talked to most, its apps (Snort's OpenAppID names and the
   programs its TLS fingerprints name in one list, each tagged Snort or
-  TLS, each with when it was last seen) and the services its TLS
+  TLS, each with how long it was in use in that time and when it was last
+  seen: the minutes it had an alert in (Snort) or opened a connection in
+  (TLS; the collector keeps each fingerprint's minutes for this,
+  `tls_fingerprint_minutes`, 8 days of them, since 14 Dec 2026)) and the
+  services its TLS
   connections reached in that time, each with when it last reached one of
   its sites (the collector keeps each device's sites for this,
-  `tls_device_sites`, since 8 Dec 2026); below them its alerts by rule, how many from
+  `tls_device_sites`, since 8 Dec 2026; a site counts only once its server
+  answered, so a device with no internet reaches none, however often it
+  tries); below them its alerts by rule, how many from
   it and how many to it and when the newest was, each count opening the
   Alert Explorer on those alerts (Rule, Source or Destination and Time
   set); and the TLS
@@ -423,7 +432,11 @@ malware), never what it sends. With `sudo deploy/apply-suricata-settings.sh`
   the service each belongs to (www.youtube.com and i.ytimg.com under
   YouTube), from domain-list-community; each name is written once (a site
   two services list goes under the one already there), and a service named
-  like the program only shows its sites. The Alert Explorer names the
+  like the program only shows its sites. Each service is a tag with how
+  many of its sites the fingerprint went to ("Google 10"), and each
+  fingerprint's JA4, JA3 and protocol are tagged as such; a click on a
+  tag with a number lists what it counts below it (the sites, or the
+  other JA3s of "+9"), to read or copy. The Alert Explorer names the
   program and service of a Suricata alert's TLS or QUIC connection the
   same way, in its App / Traffic column ("Facebook", "AdGuard") and in its
   alert panel; with no names there, the column has the app Snort's
@@ -541,8 +554,10 @@ zcat alert-archive/days/2026-11-13.jsonl.gz | head -3
 Every night at 03:30 (or, when the machine was off then, 15 minutes after
 the next start) the `ids-backup` timer checks the alert database (SQLite's quick_check, about
 10 seconds for 500 MB) and makes a gzipped copy of it in `backups/`
-(`IDS_BACKUP_DIR`), keeping the newest 3 (`IDS_BACKUP_KEEP`; 0 makes none). A
-copy is about a tenth of the database's size. A damaged database isn't
+(`IDS_BACKUP_DIR`), keeping the newest 3 (`IDS_BACKUP_KEEP`; 0 makes none).
+The copy holds only the data (SQLite's `VACUUM INTO`), not the free space
+archived alerts leave in the file, and is about a tenth of the data's size.
+A damaged database isn't
 copied, so it never pushes out the good backups. The status panel shows the
 free disk space, how old the newest backup is and whether the database
 passed its check. To make one now:

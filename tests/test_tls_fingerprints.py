@@ -20,6 +20,9 @@ from ids.live_normalizer import normalize_suricata
 from ids.schema import ensure_schema
 from ids.tailer import PersistentJsonTailer
 from ids.tls_fingerprints import (
+    MINUTE_MS,
+    MINUTES_KEPT,
+    QUIC_WAIT_MS,
     Intel,
     connection_names,
     names_by_address,
@@ -30,6 +33,7 @@ from ids.tls_fingerprints import (
     fingerprints_in,
     handshake,
     labels,
+    quic_record,
     record_handshakes,
     set_label,
 )
@@ -74,6 +78,7 @@ def test_a_tls_record_gives_its_device_and_fingerprints():
         "alpn": "h2,http/1.1",
         "server": "93.184.216.34",
         "time_ms": shake["time_ms"],
+        "flow_id": 31141487158663,
     }
     assert shake["time_ms"] == int(datetime(2026, 11, 25, 15, 30, 48, 274393, tzinfo=PKT).timestamp() * 1000)
 
@@ -144,6 +149,91 @@ def test_each_device_and_fingerprint_is_one_row_with_its_connections_and_sites(t
         ("192.168.50.121", "api.example.org"): (1, False),
         ("192.168.50.121", "www.example.com"): (1, True),
     }
+
+
+def _shake(protocol, site, time_ms, ja3s=None, flow_id=None):
+    return {
+        "device": "192.168.50.120", "fingerprint": "q13d_test", "ja4": "q13d_test", "protocol": protocol,
+        "site": site, "server": "142.250.1.1", "time_ms": time_ms, "ja3s": ja3s, "flow_id": flow_id,
+    }
+
+
+def test_a_site_counts_for_a_device_only_once_its_server_answered(tmp_path):
+    path = _database(tmp_path)
+    with closing(sqlite3.connect(path)) as conn:
+        record_handshakes(conn, [
+            _shake("tls", "answered.example", 1_000, ja3s="15af977ce25de452b96affa2addb1036"),
+            # No server hello in the record: the server never answered.
+            _shake("tls", "silent.example", 1_000),
+            _shake("quic", "www.youtube.com", 2_000, flow_id=1),
+            _shake("quic", "www.google.com", 2_000, flow_id=2),
+            _shake("quic", "late.example", 2_000, flow_id=3),
+        ], [
+            # Flow 1: the device's own next packet is no answer; its server's is.
+            {"flow_id": 1, "sender": "192.168.50.120", "time_ms": 2_010},
+            {"flow_id": 1, "sender": "142.250.1.1", "time_ms": 2_050},
+            # Flow 2: only the device's own packets.
+            {"flow_id": 2, "sender": "192.168.50.120", "time_ms": 2_010},
+        ])
+        # Flow 3's server answers in a later batch.
+        record_handshakes(conn, [], [{"flow_id": 3, "sender": "142.250.1.1", "time_ms": 3_000}])
+        # An answer after QUIC_WAIT_MS finds its hello dropped.
+        record_handshakes(conn, [], [{"flow_id": 9, "sender": "142.250.9.9", "time_ms": 2_001 + QUIC_WAIT_MS}])
+        record_handshakes(conn, [], [{"flow_id": 2, "sender": "142.250.1.1", "time_ms": 2_002 + QUIC_WAIT_MS}])
+        conn.commit()
+        sites = {
+            site: (first, last)
+            for site, first, last in conn.execute("SELECT site, first_seen, last_seen FROM tls_device_sites")
+        }
+        waiting = conn.execute("SELECT COUNT(*) FROM tls_quic_waiting").fetchone()[0]
+
+    assert sites == {
+        "answered.example": (1_000, 1_000),
+        "www.youtube.com": (2_050, 2_050),
+        "late.example": (3_000, 3_000),
+    }
+    assert waiting == 0
+
+
+def test_each_minute_a_fingerprint_was_used_in_is_kept_eight_days(tmp_path):
+    path = _database(tmp_path)
+    start = 1_765_000_000_000 // MINUTE_MS * MINUTE_MS
+    minutes = "SELECT minute, device, fingerprint FROM tls_fingerprint_minutes ORDER BY minute"
+    with closing(connect_database(path)) as conn:
+        # Two connections in one minute count it once.
+        record_handshakes(conn, [
+            _shake("tls", "a.example", start),
+            _shake("tls", "a.example", start + 30_000),
+            _shake("tls", "a.example", start + 61_000),
+        ])
+        conn.commit()
+        first = start // MINUTE_MS
+        assert conn.execute(minutes).fetchall() == [
+            (first, "192.168.50.120", "q13d_test"), (first + 1, "192.168.50.120", "q13d_test"),
+        ]
+        # A connection more than MINUTES_KEPT later: the minutes before then go.
+        later = start + (MINUTES_KEPT + 1) * MINUTE_MS
+        record_handshakes(conn, [_shake("tls", "a.example", later)])
+        conn.commit()
+        assert [row[0] for row in conn.execute(minutes)] == [first + 1, later // MINUTE_MS]
+        assert conn.execute("SELECT connections FROM tls_fingerprints").fetchone() == (4,)
+
+
+def test_a_quic_record_gives_its_flow_and_who_sent_it():
+    event = {
+        "timestamp": "2026-11-25T15:30:48.000000+0500", "event_type": "quic", "flow_id": 7,
+        "src_ip": "142.250.1.1", "dest_ip": "192.168.50.120", "quic": {"version": "1"},
+    }
+    assert quic_record(event) == {
+        "flow_id": 7, "sender": "142.250.1.1",
+        "time_ms": int(datetime(2026, 11, 25, 15, 30, 48, tzinfo=PKT).timestamp() * 1000),
+    }
+    assert quic_record(_events("tls")[0]) is None
+    assert quic_record({**event, "flow_id": None}) is None
+    # The collector keeps them with the handshakes.
+    pending = PendingBatch()
+    handle_line("suricata", json.dumps(event), 1, 0, pending)
+    assert len(pending.quic_records) == 1 and pending.handshakes == []
 
 
 def test_a_fingerprint_is_named_and_the_name_taken_away(tmp_path):

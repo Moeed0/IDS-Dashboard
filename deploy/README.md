@@ -31,6 +31,7 @@ Nothing here holds a secret; the API token stays in `.env`.
 | `new-vm.sh` | | A fresh Ubuntu VM end to end (`sudo deploy/new-vm.sh --interface <card>`): packages, Snort 3 built from source, both engines' rules, the lab's engine settings below, and `./setup.sh --with-intel` |
 | `apply-snort-config.sh` | | Installs `snort/snort.lua`, the `snort-lab` service and its drop-in (capturing on `IDS_INTERFACE` from `.env`), makes Snort's two logs readable by this folder's owner (before Snort starts: it keeps a file's permissions), checks it with `snort -T`, restarts Snort, and puts the old settings back if either step fails |
 | `logrotate/snort` | `/etc/logrotate.d/snort` | Rotates Snort's alert log and its extractor's TLS log weekly; the collector reads what it missed from the rotated copies |
+| `logrotate/suricata` | `/etc/logrotate.d/suricata` | Rotates Suricata's logs (`eve.json`, `fast.log`) daily, keeping 98: the package's settings otherwise, which rotated weekly and let `eve.json` reach 2.1 GB |
 
 Install the collector and the dashboard as services, as the user that owns
 this folder (stop any copies started by hand first):

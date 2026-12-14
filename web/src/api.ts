@@ -709,8 +709,11 @@ export interface DeviceData {
   /** The other ends of its alerts, the most first (at most 10). */
   peers: { address: string; alerts: number; name?: DeviceName }[];
   /** As Snort's OpenAppID named its connections, the most alerts first,
-   * each with when its newest alert was. */
-  apps: { name: string; alerts: number; last_ms: number }[];
+   * each with when its newest alert was and in how many minutes it had one. */
+  apps: { name: string; alerts: number; last_ms: number; minutes?: number }[];
+  /** For each program its TLS fingerprints name, the minutes in the window
+   * it opened a connection in (kept since 14 Dec 2026). */
+  app_minutes?: Record<string, number>;
   /** The services whose sites (SNI) it reached in the window, each once,
    * with when it last reached one of them, the newest first. */
   services: DeviceService[];

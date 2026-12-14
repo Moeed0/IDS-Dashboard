@@ -111,6 +111,25 @@ def test_the_alerts_past_the_limit_go_to_the_files_of_their_pkt_days(tmp_path):
     assert _ids(conn) == [5, 6]
 
 
+def test_the_newest_alerts_stay_however_the_ids_are_spread(tmp_path):
+    conn = _database(tmp_path, [f"2026-11-05T10:{minute:02d}:00+05:00" for minute in range(8)])
+    # Gaps in the ids: alerts deleted from the middle.
+    conn.execute("DELETE FROM alerts WHERE id IN (3, 6)")
+    conn.commit()
+    folder = tmp_path / "archive"
+
+    # Exactly at the limit: nothing moves.
+    assert _archive(conn, 6, folder).moved == 0
+    assert _ids(conn) == [1, 2, 4, 5, 7, 8]
+    # One over: the oldest goes.
+    assert _archive(conn, 5, folder).moved == 1
+    assert _ids(conn) == [2, 4, 5, 7, 8]
+    # The newest three stay, across the gaps.
+    assert _archive(conn, 3, folder).moved == 2
+    assert _ids(conn) == [5, 7, 8]
+    assert [alert["id"] for alert in _day_file(folder, "2026-11-05")] == [1, 2, 4]
+
+
 def test_a_run_stopped_before_deleting_its_alerts_loses_none_and_keeps_none_twice(tmp_path):
     conn = _database(tmp_path, [
         "2026-11-05T10:00:00+05:00",

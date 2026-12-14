@@ -1299,10 +1299,87 @@ td.bar.suricata {
   overflow-wrap: anywhere;
 }
 
-.fingerprint-table .services {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* A device's name under its address, so the column stays narrow. */
+.fingerprint-table td.device {
+  white-space: normal;
+  min-width: 9em;
+}
+
+/* When it was last seen, and first under it. */
+.fingerprint-table td.seen {
+  font-variant-numeric: tabular-nums;
+}
+
+.fingerprint-table td.seen .muted {
+  font-size: 12px;
+}
+
+.fp-line + .fp-line {
+  margin-top: 2px;
+}
+
+/* Which fingerprint a value is (JA4, JA3) and the protocol (TLS, QUIC):
+   one width, so the values after them line up. */
+.fp-tag {
+  display: inline-block;
+  min-width: 3.4em;
+  margin-right: 6px;
+  padding: 0 4px;
+  font: 600 10px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+  text-align: center;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  vertical-align: 1px;
+}
+
+/* A service with how many of its sites it went to, or a fingerprint's
+   other JA3s ("+9"): a click lists them below. */
+.open-tag {
+  padding: 0 7px;
+  font: 12px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  background: var(--shade);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.open-tag .open-count {
+  color: var(--muted);
+}
+
+.open-tag:hover,
+.open-tag:focus-visible {
+  border-color: var(--accent);
+}
+
+.open-tag.open {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+.service-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+/* What a tag opened: plain text to read or copy, as wide as its cell
+   (it doesn't widen the column, so the table doesn't move). */
+.opened {
+  width: 0;
+  min-width: 100%;
+  margin-top: 4px;
+  padding: 3px 8px;
+  color: var(--text);
+  background: var(--page);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .fingerprint-table .malware,
@@ -1517,25 +1594,25 @@ tr.ruled-off td {
   font-weight: 600;
 }
 
-/* The top row: its two tiles one above the other in the first column, its
-   activity across the other two, as tall as the tiles (the chart is drawn
+/* The top row: its two tiles side by side, each as wide as the wider of
+   them needs, then its activity over the rest of the row, as tall as the
+   tiles and no taller than it needs to show the spikes (the chart is drawn
    to the size the row leaves it, so it doesn't make the row taller). */
 .device-top {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 16px;
   margin-top: 6px;
 }
 
 .device-top .tiles {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   margin: 0;
 }
 
 .device-activity {
-  grid-column: span 2;
   position: relative;
-  min-height: 130px;
+  min-height: 96px;
 }
 
 .device-activity .chart {
@@ -1567,11 +1644,12 @@ tr.ruled-off td {
   font-weight: normal;
 }
 
-/* Who it talked to, its apps and its services: one height, scrolling inside,
-   with room on the right so a scrollbar drawn over the list (Firefox on
-   Ubuntu) doesn't cover the times and counts. */
+/* Who it talked to, its apps and its services: one height, about five
+   rows (so its alerts below them start on the first screen), scrolling
+   inside, with room on the right so a scrollbar drawn over the list
+   (Firefox on Ubuntu) doesn't cover the times and counts. */
 .device-box .box-scroll {
-  height: 280px;
+  height: 164px;
   overflow-y: auto;
   padding-right: 12px;
 }
@@ -1669,13 +1747,19 @@ tr.ruled-off td {
   max-width: 0;
 }
 
+/* How long an app was in use, after its count. */
+.device-list .in-use {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 @media (max-width: 900px) {
   .device-top,
   .device-boxes {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .device-activity {
-    grid-column: auto;
+  .device-top .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

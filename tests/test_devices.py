@@ -11,7 +11,7 @@ from ids.db import connect_database
 from ids.device_names import set_name
 from ids.devices import chart_step_ms, device_screen, is_device
 from ids.schema import ensure_schema
-from ids.tls_fingerprints import fingerprint_list, handshake, record_handshakes
+from ids.tls_fingerprints import fingerprint_list, handshake, record_handshakes, set_label
 from test_tls_fingerprints import _events, _intel_db
 
 HOUR = 3_600_000
@@ -129,11 +129,11 @@ def test_a_device_page_has_its_alerts_activity_apps_and_fingerprints(lab):
     assert {rule["rule"]: rule["last_ms"] for rule in device["rules"]}["116:444"] == now - 5 * 60_000
     assert device["peers"][0] == {"address": "128.14.7.214", "alerts": 3}
     assert {"address": "192.168.50.1", "alerts": 1} in device["peers"]
-    # Each app with when its newest alert was.
+    # Each app with when its newest alert was, and the minutes it had one in.
     assert device["apps"] == [
-        {"name": "Facebook", "alerts": 1, "last_ms": now - 7 * 60_000},
-        {"name": "IGMP", "alerts": 1, "last_ms": now - 5 * 60_000},
-        {"name": "NTP", "alerts": 1, "last_ms": now - 6 * 60_000},
+        {"name": "Facebook", "alerts": 1, "last_ms": now - 7 * 60_000, "minutes": 1},
+        {"name": "IGMP", "alerts": 1, "last_ms": now - 5 * 60_000, "minutes": 1},
+        {"name": "NTP", "alerts": 1, "last_ms": now - 6 * 60_000, "minutes": 1},
     ]
     chart = device["chart"]
     assert chart["step_ms"] == 30 * 60_000
@@ -141,6 +141,32 @@ def test_a_device_page_has_its_alerts_activity_apps_and_fingerprints(lab):
     assert len(chart["alerts"]["snort"]) == len(chart["alerts"]["suricata"]) <= 50
     # Its fingerprints only, used in the window.
     assert device["fingerprints"] and {row["device"] for row in device["fingerprints"]} == {PHONE}
+
+
+def test_an_alert_from_a_device_to_itself_counts_once(lab):
+    path, now = lab
+    _store(path, [
+        _alert("snort", now - 3 * 60_000, 1000, PHONE, PHONE, "to itself"),
+        _alert("snort", now - 2 * 60_000, 1001, None, PHONE, "from no address"),
+    ])
+
+    device = device_screen(path, PHONE, length="1 day", now_ms=now)["device"]
+
+    assert device["totals"]["snort"] == {"alerts": 5, "from": 4, "to": 2}
+    rules = {rule["rule"]: (rule["alerts"], rule["from"], rule["to"]) for rule in device["rules"]}
+    assert rules["1000"] == (1, 1, 1)
+    assert rules["1001"] == (1, 0, 1)
+    assert sum(device["chart"]["alerts"]["snort"]) == 5
+
+
+def test_the_device_list_is_the_same_counted_from_the_address_indexes(lab, monkeypatch):
+    path, now = lab
+    by_time = device_screen(path, length="1 day", now_ms=now)["devices"]
+
+    # As in a window with more alerts than are read by time.
+    monkeypatch.setattr("ids.devices.LIST_BY_TIME_UP_TO", 0)
+
+    assert device_screen(path, length="1 day", now_ms=now)["devices"] == by_time
 
 
 def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
@@ -161,7 +187,7 @@ def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
     with closing(sqlite3.connect(path)) as conn:
         record_handshakes(conn, [
             {"device": PHONE, "fingerprint": "t13d_test", "ja4": "t13d_test", "protocol": "tls",
-             "site": site, "server": "203.0.113.5", "time_ms": time}
+             "site": site, "server": "203.0.113.5", "time_ms": time, "ja3s": "15af977ce25de452b96affa2addb1036"}
             for time, site in shakes
         ])
         conn.commit()
@@ -174,6 +200,37 @@ def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
         {"name": "Google", "last_ms": now - 9 * 60_000},
         {"name": "Instagram", "last_ms": now - 9 * 60_000},
     ]
+
+
+def _shake(fingerprint, time_ms):
+    return {
+        "device": PHONE, "fingerprint": fingerprint, "ja4": fingerprint, "protocol": "tls", "site": None,
+        "server": None, "time_ms": time_ms, "ja3s": None, "flow_id": None,
+    }
+
+
+def test_each_program_has_the_minutes_any_of_its_fingerprints_was_used_in(lab):
+    path, now = lab
+    minute = now // 60_000 * 60_000 - 10 * 60_000
+    with closing(connect_database(path)) as conn:
+        record_handshakes(conn, [
+            _shake("t13d_one", minute),
+            # The same minute as the other fingerprint of its program: once.
+            _shake("t13d_two", minute + 5_000),
+            _shake("t13d_two", minute + 60_000),
+            # A fingerprint no one named, and a minute before the window.
+            _shake("t13d_other", minute),
+            _shake("t13d_one", now - 2 * 24 * HOUR),
+        ])
+        conn.commit()
+    set_label(path, "t13d_one", "Chrome", now_ms=now)
+    set_label(path, "t13d_two", "Chrome", now_ms=now)
+
+    assert device_screen(path, PHONE, length="1 day", now_ms=now)["device"]["app_minutes"] == {"Chrome": 2}
+    # Before the collector kept the minutes: none.
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("DROP TABLE tls_fingerprint_minutes")
+    assert device_screen(path, PHONE, length="1 day", now_ms=now)["device"]["app_minutes"] == {}
 
 
 def test_a_database_from_before_the_device_sites_has_no_services(lab, tmp_path):

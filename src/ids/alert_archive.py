@@ -79,10 +79,15 @@ def archive_old_alerts(
     run = ArchiveRun()
 
     sizes = _cut_back(conn, day_folder)
+    # The oldest alert kept: counted from the oldest end, past the ones
+    # over the limit. Counting reads a small index; walking back over the
+    # newest max_rows would read every one of their rows, which right after
+    # a boot (nothing cached) held the collector up for a quarter of an hour.
+    count = conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
     keep_from = conn.execute(
-        "SELECT id FROM alerts ORDER BY id DESC LIMIT 1 OFFSET ?",
-        (max_rows - 1,),
-    ).fetchone()
+        "SELECT id FROM alerts ORDER BY id LIMIT 1 OFFSET ?",
+        (count - max_rows,),
+    ).fetchone() if count > max_rows else None
 
     if keep_from is not None:
         rows = conn.execute(

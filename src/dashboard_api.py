@@ -21,11 +21,13 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
+import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import closing
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -588,6 +590,17 @@ def create_app(
     # How many alerts each rule has raised, and when that was counted.
     alerts_cache: dict[str, Any] = {}
 
+    def rule_configs() -> dict[str, Any]:
+        """Each engine's config file, beside which its classifications are."""
+        return {name: ids_sources[name]["config_file"] for name in ids_sources}
+
+    def prepare_rule_list() -> None:
+        try:
+            ensure_rule_list(rule_index, rule_list, rule_configs())
+        # The first visit to the rules page tries again.
+        except Exception as error:
+            print(f"[!] rule list: {error}", file=sys.stderr)
+
     def rule_alerts() -> dict[tuple[str, int, int], int]:
         if time.monotonic() - alerts_cache.get("read", -RULE_ALERTS_SECONDS) >= RULE_ALERTS_SECONDS:
             alerts_cache.update(counts=rule_alert_counts(db_path), read=time.monotonic())
@@ -607,7 +620,7 @@ def create_app(
         it is on and how many alerts it has raised (ids/rule_list.py)."""
         if rule_index is None or rule_list is None:
             return JSONResponse({"enabled": False, "rows": []})
-        if not ensure_rule_list(rule_index, rule_list, {name: ids_sources[name]["config_file"] for name in ids_sources}):
+        if not ensure_rule_list(rule_index, rule_list, rule_configs()):
             return JSONResponse({"enabled": False, "rows": [], "error": "the rule index isn't built yet"})
         engine = choice(request, "engine", engines)
         state = choice(request, "state", RULE_STATES)
@@ -705,8 +718,20 @@ def create_app(
         # Everything the routes above do not answer: the page and its files.
         # The page asks for the token itself, so its files need none.
         routes.append(Mount("/", app=PageFiles(directory=web_dist, html=True), name="web"))
+    @asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        # The rules page's list made again (when the rule index is newer)
+        # as the dashboard starts, not on its first visit: after the
+        # nightly rule update that visit took 14 s (11 Dec 2026). A visit
+        # meanwhile waits for it rather than making it a second time.
+        if rule_index is not None and rule_list is not None:
+            app.state.rule_list_thread = threading.Thread(target=prepare_rule_list, name="rule-list", daemon=True)
+            app.state.rule_list_thread.start()
+        yield
+
     return Starlette(
         routes=routes,
+        lifespan=lifespan,
         # For the app in a web browser (Expo web); the token protects the data.
         middleware=[
             Middleware(

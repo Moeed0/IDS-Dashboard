@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeviceData, TlsFingerprint } from "./api";
-import { chartTicks, deviceApps, deviceServices, fingerprintPrograms, rangeFor } from "./Devices";
+import { chartTicks, deviceApps, deviceServices, duration, fingerprintPrograms, rangeFor } from "./Devices";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -53,6 +53,20 @@ describe("the Devices page", () => {
     expect(chartTicks(7 * 24 * HOUR).every).toBe(24 * HOUR);
   });
 
+  it("spaces the chart's labels out on a narrow chart", () => {
+    // A day on 160 px: 8 labels 20 px apart would run together; 2, 80 px apart, don't.
+    expect(chartTicks(24 * HOUR, 160).every).toBe(12 * HOUR);
+    expect(chartTicks(24 * HOUR, 600).every).toBe(3 * HOUR);
+    expect(chartTicks(HOUR, 200).every).toBe(20 * MINUTE);
+  });
+
+  it("writes how long an app was in use in minutes, else hours and minutes", () => {
+    expect(duration(1)).toBe("1 min");
+    expect(duration(45)).toBe("45 min");
+    expect(duration(60)).toBe("1 h");
+    expect(duration(125)).toBe("2 h 5 min");
+  });
+
   it("counts each program's connections, each with when one of its fingerprints was last used", () => {
     const device = {
       fingerprints: [
@@ -64,9 +78,18 @@ describe("the Devices page", () => {
     } as DeviceData;
 
     expect(fingerprintPrograms(device)).toEqual([
-      { name: "Chrome", by: "TLS", count: 120, last_ms: 9_000 },
-      { name: "Facebook app", by: "TLS", count: 5, last_ms: 5_000 },
+      { name: "Chrome", by: "TLS", count: 120, last_ms: 9_000, minutes: null },
+      { name: "Facebook app", by: "TLS", count: 5, last_ms: 5_000, minutes: null },
     ]);
+  });
+
+  it("gives each program the minutes it was in use, as the API counted them", () => {
+    const device = {
+      fingerprints: [fingerprint("Chrome", null, [], 100, 3_000), fingerprint(null, "Chrome", [], 20, 9_000)],
+      app_minutes: { Chrome: 42 } as Record<string, number>,
+    } as DeviceData;
+
+    expect(fingerprintPrograms(device)).toEqual([{ name: "Chrome", by: "TLS", count: 120, last_ms: 9_000, minutes: 42 }]);
   });
 
   it("lists the services it reached in the time, but not one named like its programs", () => {
@@ -90,17 +113,17 @@ describe("the Devices page", () => {
   it("lists Snort's App ID names and the TLS programs together, each tagged with which, the newest first", () => {
     const device = {
       apps: [
-        { name: "ICMP", alerts: 117, last_ms: 2_000 },
+        { name: "ICMP", alerts: 117, last_ms: 2_000, minutes: 30 },
         { name: "Facebook", alerts: 19, last_ms: 8_000 },
       ],
       fingerprints: [fingerprint("Facebook app", null, [], 227, 8_000), fingerprint(null, "Chrome", [], 4, 5_000)],
     } as DeviceData;
 
     expect(deviceApps(device)).toEqual([
-      { name: "Facebook", by: "Snort", count: 19, last_ms: 8_000 },
-      { name: "Facebook app", by: "TLS", count: 227, last_ms: 8_000 },
-      { name: "Chrome", by: "TLS", count: 4, last_ms: 5_000 },
-      { name: "ICMP", by: "Snort", count: 117, last_ms: 2_000 },
+      { name: "Facebook", by: "Snort", count: 19, last_ms: 8_000, minutes: null },
+      { name: "Facebook app", by: "TLS", count: 227, last_ms: 8_000, minutes: null },
+      { name: "Chrome", by: "TLS", count: 4, last_ms: 5_000, minutes: null },
+      { name: "ICMP", by: "Snort", count: 117, last_ms: 2_000, minutes: 30 },
     ]);
   });
 });

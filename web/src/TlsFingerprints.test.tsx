@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Services } from "./TlsFingerprints";
+import { FingerprintTable, Services, serviceTags } from "./TlsFingerprints";
 import type { TlsFingerprint } from "./api";
 
 function row(services: TlsFingerprint["services"], known: TlsFingerprint["known_app"] = null): TlsFingerprint {
@@ -12,7 +12,7 @@ function row(services: TlsFingerprint["services"], known: TlsFingerprint["known_
 }
 
 describe("Services", () => {
-  it("writes the program and each service once, with its sites, the sites of no service last", () => {
+  it("writes the program, then each service once as a tag with how many sites, the sites of no service last", () => {
     const html = renderToStaticMarkup(
       <Services
         row={row(
@@ -28,25 +28,65 @@ describe("Services", () => {
     expect(html.match(/Chromium Browser/g)).toHaveLength(1);
     expect(html.match(/YouTube/g)).toHaveLength(1);
     expect(html).toContain("from FoxIO&#x27;s JA4+ mapping");
-    expect(html).toContain("i.ytimg.com, www.youtube.com, a.googlevideo.com (+1)");
+    expect(html).toContain('YouTube <span class="open-count">4</span>');
+    expect(html).toContain('other sites <span class="open-count">1</span>');
+    expect(html).toContain('aria-expanded="false"');
+    // The sites are listed only once a tag is clicked.
+    expect(html).not.toContain("i.ytimg.com");
     expect(html.indexOf("Chromium Browser")).toBeLessThan(html.indexOf("YouTube"));
-    expect(html.indexOf("YouTube")).toBeLessThan(html.indexOf("lab.local"));
+    expect(html.indexOf("YouTube")).toBeLessThan(html.indexOf("other sites"));
   });
 
-  it("leaves out a service named the same as the program", () => {
-    const html = renderToStaticMarkup(
-      <Services row={{ ...row([{ name: "WhatsApp", sites: ["web.whatsapp.com"] }]), app: "whatsapp" }} />,
-    );
+  it("calls the sites of a service named the same as the program its sites", () => {
+    const shown = { ...row([{ name: "WhatsApp", sites: ["web.whatsapp.com"] }, { name: null, sites: ["x.example"] }]), app: "whatsapp" };
+    const html = renderToStaticMarkup(<Services row={shown} />);
 
-    expect(html.match(/whatsapp/gi)).toHaveLength(2);
-    expect(html).toContain("web.whatsapp.com");
+    expect(html.match(/whatsapp/gi)).toHaveLength(1);
     expect(html).toContain("named in the lab");
+    expect(serviceTags(shown)).toEqual([
+      { label: "sites", sites: ["web.whatsapp.com"] },
+      { label: "other sites", sites: ["x.example"] },
+    ]);
   });
 
-  it("shows nothing but the sites when no name is known", () => {
-    const html = renderToStaticMarkup(<Services row={row([{ name: null, sites: ["i.golootlo.pk"] }])} />);
+  it("shows only a tag of the sites when no name is known", () => {
+    const shown = row([{ name: null, sites: ["i.golootlo.pk"] }]);
+    const html = renderToStaticMarkup(<Services row={shown} />);
 
     expect(html).not.toContain("<strong>");
-    expect(html).toContain("i.golootlo.pk");
+    expect(serviceTags(shown)).toEqual([{ label: "sites", sites: ["i.golootlo.pk"] }]);
+  });
+});
+
+describe("FingerprintTable", () => {
+  it("tags the JA4, the JA3 and the protocol, with a tag for the other JA3s, and puts when it was first seen under the last", () => {
+    const shown = {
+      ...row([]),
+      fingerprint: "q13d0312h3_55b375c5d22e_178839b6cec1",
+      ja4: "q13d0312h3_55b375c5d22e_178839b6cec1",
+      protocols: ["quic"],
+      ja3: ["aaa", "bbb", "ccc"],
+      alpn: ["h3"],
+    };
+    const html = renderToStaticMarkup(<FingerprintTable rows={[shown]} now={0} showDevice={false} />);
+
+    expect(html).toContain('<span class="fp-tag" title="Its JA4">JA4</span>');
+    expect(html).toContain("JA3</span>aaa");
+    expect(html).toMatch(/aria-expanded="false"[^>]*>\+2<\/button>/);
+    // The other two are listed only once their tag is clicked.
+    expect(html).not.toContain("bbb");
+    expect(html).toContain('<span class="fp-tag">QUIC</span>');
+    expect(html).toContain("h3");
+    expect(html).toContain("first ");
+    expect(html.match(/<th[ >]/g)).toHaveLength(4);
+  });
+
+  it("tags a fingerprint that is a JA3 as one, with no second JA3 line", () => {
+    const shown = { ...row([]), fingerprint: "ja3:abc123", ja3: ["abc123"] };
+    const html = renderToStaticMarkup(<FingerprintTable rows={[shown]} now={0} showDevice={false} />);
+
+    expect(html).toContain("JA3: Suricata gave no JA4");
+    expect(html.match(/abc123/g)).toHaveLength(1);
+    expect(html).not.toContain(">JA4<");
   });
 });

@@ -6,10 +6,13 @@ Each night the database is checked first (SQLite's quick_check), and the
 result is kept in the backup folder's health.json for the status panel. A
 damaged database is not backed up, so it never pushes out the good backups.
 
-SQLite's backup copies a consistent snapshot while the collector keeps
-writing. The copy is made in the backup folder and gzipped next to it, then
-renamed into place, so a half-made backup never has a backup's name. The
-newest ``keep`` backups stay.
+SQLite's VACUUM INTO copies a consistent snapshot while the collector keeps
+writing: only the data, packed together, without the free pages a flood's
+archived alerts leave behind (on 11 Dec 2026, 2.0 GB of the 2.65 GB file;
+copying every page took 14 minutes, VACUUM INTO 80 s). The copy is made in
+the backup folder and gzipped next to it, then renamed into place, so a
+half-made backup never has a backup's name. The newest ``keep`` backups
+stay.
 
 ``restore_database`` puts a backup back in place of a damaged database and
 sets the collector to read the engines' logs again from the start, which
@@ -82,11 +85,9 @@ def backup_database(
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
         copy = Path(scratch) / "ids_live.db"
         source = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
-        destination = sqlite3.connect(copy)
         try:
-            source.backup(destination)
+            source.execute("VACUUM INTO ?", (str(copy),))
         finally:
-            destination.close()
             source.close()
 
         with copy.open("rb") as plain, gzip.open(part, "wb", compresslevel=6) as packed:

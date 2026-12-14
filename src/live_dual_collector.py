@@ -23,10 +23,39 @@ from ids.snort_tls import record_connections
 from ids.tls_check import PcapReader
 from ids.tls_check import prune as prune_tls_hellos
 from ids.tailer import PersistentJsonTailer
-from ids.tls_fingerprints import handshake, record_handshakes
+from ids.tls_fingerprints import handshake, quic_record, record_handshakes
 
 # How often the journal gets a line of how many alerts were stored.
 SUMMARY_SECONDS = 60
+# The kept connection's log (the -wal file) is cut back to this after a
+# checkpoint; without a limit it keeps the size of the biggest it has been,
+# which a flood would leave at hundreds of MB.
+WAL_LIMIT_BYTES = 64 * 1024 * 1024
+
+
+class KeptConnection:
+    """The collector's connection for its batches, kept open from one batch
+    to the next. A connection of its own for each batch wrote every batch
+    twice: closing the last connection to the database copies its log into
+    it and deletes the log, and often no other was open (on 11 Dec 2026,
+    flood-sized batches wrote 1.6 GB per 10,000 alerts that way, 0.85 GB
+    with the connection kept, and stored 25% slower). Closed after a failed
+    write, so the next batch opens one afresh."""
+
+    def __init__(self, db_file: Path) -> None:
+        self.db_file = db_file
+        self._conn: sqlite3.Connection | None = None
+
+    def get(self) -> sqlite3.Connection:
+        if self._conn is None:
+            self._conn = connect_database(self.db_file)
+            self._conn.execute(f"PRAGMA journal_size_limit = {WAL_LIMIT_BYTES}")
+        return self._conn
+
+    def close(self) -> None:
+        if self._conn is not None:
+            conn, self._conn = self._conn, None
+            conn.close()
 
 
 @dataclass
@@ -43,6 +72,8 @@ class PendingBatch:
     rows: list[dict] = field(default_factory=list)
     # Suricata's TLS and QUIC handshakes' fingerprints (ids/tls_fingerprints.py).
     handshakes: list[dict] = field(default_factory=list)
+    # Who sent each of Suricata's QUIC records: a server's answers a hello.
+    quic_records: list[dict] = field(default_factory=list)
     # Snort's extractor lines: its record of each TLS connection (ids/snort_tls.py).
     snort_tls: list[dict] = field(default_factory=list)
     # Suricata's DNS answers: the name each device looked up for an address (ids/dns_names.py).
@@ -124,21 +155,23 @@ def flush_pending(
     settings: Settings,
     pending: PendingBatch,
     tailers: dict[str, PersistentJsonTailer],
+    kept: KeptConnection | None = None,
 ) -> Counter[str]:
     """Writes the batch's alerts and acknowledges its log positions; how
-    many alerts of each engine it wrote."""
+    many alerts of each engine it wrote. On the ``kept`` connection when
+    given, else on one of its own."""
     written: Counter[str] = Counter()
 
     if not pending.latest_positions:
         return written
 
     # First write alerts. If this fails, no source position is acknowledged.
-    if pending.rows or pending.handshakes or pending.snort_tls or pending.dns:
-        conn = connect_database(settings.db_file)
+    if pending.rows or pending.handshakes or pending.quic_records or pending.snort_tls or pending.dns:
+        conn = kept.get() if kept is not None else connect_database(settings.db_file)
 
         try:
-            if pending.handshakes:
-                record_handshakes(conn, pending.handshakes)
+            if pending.handshakes or pending.quic_records:
+                record_handshakes(conn, pending.handshakes, pending.quic_records)
 
             if pending.snort_tls:
                 record_connections(conn, pending.snort_tls)
@@ -155,8 +188,16 @@ def flush_pending(
 
             conn.commit()
 
+        except BaseException:
+            # Closing undoes what was written before the alerts (their
+            # insert commits on its own).
+            if kept is not None:
+                kept.close()
+            raise
+
         finally:
-            conn.close()
+            if kept is None:
+                conn.close()
 
     # Acknowledge only after the successful database write.
     for engine, (inode, offset) in (
@@ -170,6 +211,7 @@ def flush_pending(
     written.update(row.get("engine") for row in pending.rows)
     pending.rows.clear()
     pending.handshakes.clear()
+    pending.quic_records.clear()
     pending.snort_tls.clear()
     pending.dns.clear()
     pending.latest_positions.clear()
@@ -334,6 +376,9 @@ def handle_line(
             shake = handshake(event)
             if shake is not None:
                 pending.handshakes.append(shake)
+            quic = quic_record(event)
+            if quic is not None:
+                pending.quic_records.append(quic)
             pending.dns.extend(dns_answers(event))
         pending.record_position(
             engine,
@@ -386,6 +431,7 @@ def run_collector(
     )
 
     pending = PendingBatch()
+    kept = KeptConnection(settings.db_file)
     stored: Counter[str] = Counter()
     # The logs said to be missing or unreadable, said once until they're back.
     unread: set[str] = set()
@@ -492,6 +538,7 @@ def run_collector(
                         settings,
                         pending,
                         tailers,
+                        kept,
                     )
                 )
                 last_flush = time.monotonic()
@@ -520,7 +567,9 @@ def run_collector(
                     settings,
                     pending,
                     tailers,
+                    kept,
                 )
+            kept.close()
 
             print(
                 "\nDual collector stopped."

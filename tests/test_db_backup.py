@@ -41,6 +41,31 @@ def test_a_backup_is_a_gzipped_copy_that_restores(tmp_path):
     connection.close()
 
 
+def test_a_backup_leaves_the_free_pages_out(tmp_path):
+    db_path = tmp_path / "ids_live.db"
+    _database(db_path, ["x" * 3000] * 2000)
+    connection = sqlite3.connect(db_path)
+    connection.execute("PRAGMA user_version = 7")
+    # As archiving a flood's alerts leaves most of the file free.
+    connection.execute("DELETE FROM alerts WHERE id > 2")
+    connection.commit()
+    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert connection.execute("PRAGMA freelist_count").fetchone()[0] > 1000
+    connection.close()
+
+    made = backup_database(db_path, tmp_path / "backups", 3, now=datetime(2026, 12, 11, 3, 30))
+
+    restored = tmp_path / "restored.db"
+    restored.write_bytes(gzip.decompress(made.read_bytes()))
+    assert restored.stat().st_size < db_path.stat().st_size / 50
+    connection = sqlite3.connect(restored)
+    assert connection.execute("PRAGMA freelist_count").fetchone()[0] == 0
+    # Its schema version too, so a restore isn't taken for an older database.
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert connection.execute("SELECT id, LENGTH(msg) FROM alerts ORDER BY id").fetchall() == [(1, 3000), (2, 3000)]
+    connection.close()
+
+
 def test_only_the_newest_backups_stay(tmp_path):
     db_path = tmp_path / "ids_live.db"
     _database(db_path, ["one"])

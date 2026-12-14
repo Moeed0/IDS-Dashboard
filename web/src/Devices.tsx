@@ -1,7 +1,8 @@
 // One lab device on one page (/device): choose a device and the time, and
 // see its alerts (from it, to it, the last), its activity (alerts over
-// time), side by side who it talked to most, its apps (as Snort's OpenAppID
-// and its TLS fingerprints name them, each tagged with which) and the
+// time, beside its tiles and as short as them), side by side who it talked
+// to most, its apps (as Snort's OpenAppID and its TLS fingerprints name
+// them, each tagged with which and with how long it was in use) and the
 // services its TLS connections went to in the time, each with when it last
 // reached one, then its alerts (each rule, how
 // many from it and to it, each a way into the Alert Explorer, and its
@@ -25,24 +26,34 @@ const LATE_MS = 2_000;
 // The chart's frame (.chart): its border and padding across and down.
 const FRAME_X = 22;
 const FRAME_Y = 10;
-// The chart is never shorter than this, as when it is under its tiles on a phone.
-const MIN_CHART_HEIGHT = 110;
+// The chart is never shorter than this: enough to see its spikes.
+const MIN_CHART_HEIGHT = 86;
+// The chart's margins across (LineChart's, with its legend along the top).
+const CHART_MARGINS_X = 64;
+// Its time labels are at least this far apart.
+const TICK_SPACING_PX = 56;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 type ShowAlerts = (request: Omit<SearchRequest, "at">) => void;
 
 /** The chart's time labels for a window: every few minutes in a short one,
- * every few hours in a day, each midnight in a week. */
-export function chartTicks(windowMs: number): { every: number; label: (ms: number) => string } {
-  if (windowMs <= 15 * MINUTE) return { every: 2 * MINUTE, label: minuteLabel };
-  if (windowMs <= 30 * MINUTE) return { every: 5 * MINUTE, label: minuteLabel };
-  if (windowMs <= HOUR) return { every: 10 * MINUTE, label: minuteLabel };
-  if (windowMs <= 3 * HOUR) return { every: 30 * MINUTE, label: minuteLabel };
-  if (windowMs <= 6 * HOUR) return { every: HOUR, label: hourLabel };
-  if (windowMs <= 12 * HOUR) return { every: 2 * HOUR, label: hourLabel };
-  if (windowMs <= 24 * HOUR) return { every: 3 * HOUR, label: hourLabel };
-  return { every: 24 * HOUR, label: hourLabel };
+ * every few hours in a day, each midnight in a week; twice as far apart
+ * (and again) while they would be closer than TICK_SPACING_PX on a plot
+ * ``plotWidth`` wide. */
+export function chartTicks(windowMs: number, plotWidth = Infinity): { every: number; label: (ms: number) => string } {
+  const ticks = (() => {
+    if (windowMs <= 15 * MINUTE) return { every: 2 * MINUTE, label: minuteLabel };
+    if (windowMs <= 30 * MINUTE) return { every: 5 * MINUTE, label: minuteLabel };
+    if (windowMs <= HOUR) return { every: 10 * MINUTE, label: minuteLabel };
+    if (windowMs <= 3 * HOUR) return { every: 30 * MINUTE, label: minuteLabel };
+    if (windowMs <= 6 * HOUR) return { every: HOUR, label: hourLabel };
+    if (windowMs <= 12 * HOUR) return { every: 2 * HOUR, label: hourLabel };
+    if (windowMs <= 24 * HOUR) return { every: 3 * HOUR, label: hourLabel };
+    return { every: 24 * HOUR, label: hourLabel };
+  })();
+  while ((windowMs / ticks.every) * TICK_SPACING_PX > plotWidth && ticks.every < windowMs) ticks.every *= 2;
+  return ticks;
 }
 
 /** The Alert Explorer's time range for a window: the same length, else the
@@ -63,6 +74,9 @@ export interface DeviceApp {
   count: number;
   /** Its newest alert (Snort), or when one of its fingerprints was last used (TLS). */
   last_ms: number;
+  /** The minutes in the window it had an alert in (Snort) or opened a
+   * connection in (TLS); null when not known (TLS before 14 Dec 2026). */
+  minutes: number | null;
 }
 
 /** The newest first; the same time by name. */
@@ -78,7 +92,13 @@ export function fingerprintPrograms(device: DeviceData): DeviceApp[] {
   for (const row of device.fingerprints) {
     const program = row.app || row.known_app?.name;
     if (program) {
-      const app = programs.get(program) ?? { name: program, by: "TLS", count: 0, last_ms: 0 };
+      const app = programs.get(program) ?? {
+        name: program,
+        by: "TLS",
+        count: 0,
+        last_ms: 0,
+        minutes: device.app_minutes?.[program] ?? null,
+      };
       app.count += row.connections;
       app.last_ms = Math.max(app.last_ms, row.last_seen_ms);
       programs.set(program, app);
@@ -91,9 +111,19 @@ export function fingerprintPrograms(device: DeviceData): DeviceApp[] {
  * programs its TLS fingerprints name, each tagged with which, the newest first. */
 export function deviceApps(device: DeviceData): DeviceApp[] {
   return newestFirst([
-    ...device.apps.map((app): DeviceApp => ({ name: app.name, by: "Snort", count: app.alerts, last_ms: app.last_ms })),
+    ...device.apps.map(
+      (app): DeviceApp => ({ name: app.name, by: "Snort", count: app.alerts, last_ms: app.last_ms, minutes: app.minutes ?? null }),
+    ),
     ...fingerprintPrograms(device),
   ]);
+}
+
+/** How long an app was in use: "45 min", "2 h 5 min", "3 h". */
+export function duration(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!hours) return `${minutes} min`;
+  return rest ? `${count(hours)} h ${rest} min` : `${count(hours)} h`;
 }
 
 /** The services it reached in the window, each with when it last reached
@@ -161,10 +191,11 @@ function useSize<T extends HTMLElement>() {
 }
 
 /** Its alerts over the time, in the top row beside its tiles: drawn at the
- * size the row leaves it, so it is as tall as the tiles. */
+ * size the row leaves it, so it is as tall as the tiles (and never shorter
+ * than MIN_CHART_HEIGHT), small but enough to see its spikes. */
 function Activity({ device, page }: { device: DeviceData; page: DevicePage }) {
   const [ref, size] = useSize<HTMLDivElement>();
-  const ticks = chartTicks(page.end_ms - page.start_ms);
+  const ticks = chartTicks(page.end_ms - page.start_ms, (size?.width ?? 0) - FRAME_X - CHART_MARGINS_X);
   const minutes = device.chart.step_ms / MINUTE;
   const per = minutes >= 60 ? `${minutes / 60} h` : minutes >= 1 ? `${minutes} min` : `${device.chart.step_ms / 1000} s`;
   return (
@@ -314,6 +345,11 @@ const SOURCE_WORDS: Record<DeviceApp["by"], string> = {
   TLS: "Named by its TLS fingerprint (Suricata's JA4)",
 };
 
+const IN_USE_WORDS: Record<DeviceApp["by"], string> = {
+  Snort: "the minutes in this time it had an alert in",
+  TLS: "the minutes in this time it opened a connection in",
+};
+
 function Apps({ device, now }: { device: DeviceData; now: number }) {
   const apps = deviceApps(device);
   return (
@@ -333,6 +369,14 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
                     {count(app.count)} {unit}
                     {app.count === 1 ? "" : "s"}
                   </span>
+                  {app.minutes !== null && app.minutes > 0 && (
+                    <>
+                      <span className="muted"> · </span>
+                      <span className="in-use" title={`In use ${duration(app.minutes)}: ${IN_USE_WORDS[app.by]}`}>
+                        {duration(app.minutes)}
+                      </span>
+                    </>
+                  )}
                 </span>
                 <span className="when" title="Last seen">
                   {clock(app.last_ms, now)}
@@ -464,7 +508,7 @@ export function Devices({
           <p className="device-title">
             <Who key={device.address} endpoint={device.address} who={device.name} />
           </p>
-          {/* The top row: its tiles one above the other, its activity beside them. */}
+          {/* The top row: its two tiles side by side, its activity beside them. */}
           <div className="device-top">
             <div className="tiles">
               {/* Its alerts, from it and to it in brackets, and its last and first. */}

@@ -2,47 +2,102 @@
 // program opened its encrypted connections, never what was sent inside.
 // Suricata gives each handshake's JA4 and JA3. The program is named from the
 // threat-intel database when it knows the fingerprint (or from a name given
-// with scripts/tls_fingerprints.py --label), and each site under the service
-// it belongs to. Each name is written once.
-import { useState } from "react";
+// with scripts/tls_fingerprints.py --label), and its services as tags, each
+// with how many of its sites it went to: a click on one lists them below.
+// Each name is written once.
+import { useState, type ReactNode } from "react";
 import { count, useApi, useNow, type PacketOnlyFingerprint, type TlsFingerprint } from "./api";
 import { Who, whoText } from "./DeviceName";
 import { clock } from "./time";
 
 // Handshakes are stored within seconds; a minute is enough for this list.
 const REFRESH_MS = 60_000;
-// How many of a service's sites are written out.
-const SITES_SHOWN = 3;
 
-/** The program (when known) and the sites under their services, each name
- * once: a service named the same as the program shows only its sites. */
+/** A small label before a value or on its own: JA4, JA3, TLS, QUIC. */
+function Tag({ children, title }: { children: ReactNode; title?: string }) {
+  return (
+    <span className="fp-tag" title={title}>
+      {children}
+    </span>
+  );
+}
+
+/** A tag that opens what it counts below its row, and closes it again. */
+function OpenTag({
+  children,
+  open,
+  title,
+  onToggle,
+}: {
+  children: ReactNode;
+  open: boolean;
+  title: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button type="button" className={open ? "open-tag open" : "open-tag"} aria-expanded={open} title={title} onClick={onToggle}>
+      {children}
+    </button>
+  );
+}
+
+const plural = (value: number, word: string) => `${count(value)} ${word}${value === 1 ? "" : "s"}`;
+
+/** The program (when known), then its services as tags, each with how many
+ * of its sites it went to; a click on a tag lists them below the tags (and
+ * a second click closes it), as plain text to read or copy. Each name is
+ * written once: the sites of a service named the same as the program are
+ * "sites", those of no known service "other sites". */
 export function Services({ row }: { row: TlsFingerprint }) {
-  const groups = row.services ?? [{ name: null, sites: row.sites }];
+  const [open, setOpen] = useState<string | null>(null);
   const known = row.app ? null : row.known_app;
   const program = row.app || known?.name || "";
-  const same = (name: string | null) => !!name && name.toLowerCase() === program.trim().toLowerCase();
+  const tags = serviceTags(row);
+  const opened = tags.find((tag) => tag.label === open);
   return (
-    <ul className="services">
+    <div className="services">
       {program && (
-        <li>
+        <div>
           <strong>{program}</strong>{" "}
           <span className={known?.malware ? "malware" : "muted"}>
             {known ? `${known.malware ? "known malware, " : ""}from ${known.source}` : "named in the lab"}
           </span>
-        </li>
+        </div>
       )}
-      {!row.sites.length && !program && <li className="muted">none named</li>}
-      {groups.map((group) => (
-        <li key={group.name ?? ""}>
-          {group.name && !same(group.name) && <strong>{group.name} </strong>}
-          <span className={group.name ? "muted" : undefined}>
-            {group.sites.slice(0, SITES_SHOWN).join(", ")}
-            {group.sites.length > SITES_SHOWN && ` (+${group.sites.length - SITES_SHOWN})`}
-          </span>
-        </li>
-      ))}
-    </ul>
+      {!tags.length && !program && <div className="muted">none named</div>}
+      {tags.length > 0 && (
+        <div className="service-tags">
+          {tags.map(({ label, sites }) => (
+            <OpenTag
+              key={label}
+              open={open === label}
+              title={`${plural(sites.length, "site")}: ${open === label ? "click to hide" : "click to list"}`}
+              onToggle={() => setOpen(open === label ? null : label)}
+            >
+              {label} <span className="open-count">{count(sites.length)}</span>
+            </OpenTag>
+          ))}
+        </div>
+      )}
+      {opened && <div className="opened">{opened.sites.join(", ")}</div>}
+    </div>
   );
+}
+
+/** Its services' tags, in the order of its services (the sites of no known
+ * service last), each with its sites: a service's name, "sites" for a
+ * service named the same as its program (written once, as the program),
+ * and "other sites" for those of no known service ("sites" when no
+ * service is named). */
+export function serviceTags(row: TlsFingerprint): { label: string; sites: string[] }[] {
+  const groups = (row.services ?? [{ name: null, sites: row.sites }]).filter((group) => group.sites.length);
+  const program = (row.app || row.known_app?.name || "").trim().toLowerCase();
+  const same = (name: string | null) => !!name && name.toLowerCase() === program;
+  const named = groups.some((group) => group.name);
+  return groups.map((group) => ({
+    label: group.name === null ? (named ? "other sites" : "sites") : same(group.name) ? "sites" : group.name,
+    sites: group.sites,
+  }));
 }
 
 /** A JA4 with a place to break after each part (t13d1516h2_ 8daaf6152771_
@@ -58,6 +113,56 @@ function Breakable({ text }: { text: string }) {
         </span>
       ))}
     </span>
+  );
+}
+
+/** Its fingerprints, each after a tag saying which: the JA4 (or the JA3 when
+ * Suricata gave no JA4), the newest of its other JA3s with a "+N" tag that
+ * lists the rest below it, then TLS or QUIC and its ALPN. A fingerprint
+ * Suricata gave no JA3 for has no JA3 line. */
+function Fingerprints({ row }: { row: TlsFingerprint }) {
+  const [open, setOpen] = useState(false);
+  const own = row.fingerprint.startsWith("ja3:") ? row.fingerprint.slice(4) : null;
+  // The JA3s, less the one the fingerprint already is.
+  const ja3 = row.ja3.filter((hash) => hash !== own);
+  return (
+    <>
+      <div className="fp-line">
+        <Tag title={own === null ? "Its JA4" : "Its JA3: Suricata gave no JA4"}>{own === null ? "JA4" : "JA3"}</Tag>
+        <Breakable text={own ?? row.fingerprint} />
+      </div>
+      {ja3.length > 0 && (
+        <div className="fp-line muted">
+          <Tag title="The JA3 of its newest connection">JA3</Tag>
+          {ja3[0]}
+          {ja3.length > 1 && (
+            <>
+              {" "}
+              <OpenTag
+                open={open}
+                title={`${plural(ja3.length - 1, "other JA3")} with this JA4: ${open ? "click to hide" : "click to list"}`}
+                onToggle={() => setOpen(!open)}
+              >
+                +{count(ja3.length - 1)}
+              </OpenTag>
+            </>
+          )}
+        </div>
+      )}
+      {open && ja3.length > 1 && (
+        <div className="opened">
+          {ja3.slice(1).map((hash) => (
+            <div key={hash}>{hash}</div>
+          ))}
+        </div>
+      )}
+      <div className="fp-line">
+        {row.protocols.map((protocol) => (
+          <Tag key={protocol}>{protocol.toUpperCase()}</Tag>
+        ))}
+        {row.alpn.length > 0 && <span className="muted">{row.alpn[0]}</span>}
+      </div>
+    </>
   );
 }
 
@@ -81,48 +186,40 @@ export function FingerprintTable({
             <th>Fingerprint</th>
             <th className="number">Connections</th>
             <th>Names and sites</th>
-            <th>First seen</th>
             <th>Last seen</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => {
             const key = `${row.device} ${row.fingerprint}`;
-            // The JA3s, less the one the fingerprint already is.
-            const ja3 = row.ja3.filter((hash) => row.fingerprint !== `ja3:${hash}`);
             return (
               <tr key={key}>
                 {showDevice && (
-                  <td>
+                  <td className="device">
                     <Who key={key} endpoint={row.device} who={row.device_name} />
                   </td>
                 )}
                 <td className="mono">
-                  <Breakable text={row.fingerprint} />
-                  {ja3.length > 0 && (
-                    <div className="muted">
-                      JA3 {ja3[0]}
-                      {ja3.length > 1 && ` (+${ja3.length - 1})`}
-                    </div>
-                  )}
-                  <div className="muted">
-                    {row.protocols.join(", ").toUpperCase()}
-                    {row.alpn.length > 0 && ` · ${row.alpn[0]}`}
-                  </div>
+                  <Fingerprints row={row} />
                 </td>
                 <td className="number">
                   {count(row.connections)}
                   {(row.checked ?? 0) > 0 && (
-                    <div className="muted" title="Worked out again from the Client Hello in Suricata's saved packets: the same JA4">
-                      ✓ {count(row.checked ?? 0)} from the packets
+                    <div
+                      className="muted"
+                      title={`${plural(row.checked ?? 0, "handshake")} worked out again from the Client Hello in Suricata's saved packets: the same JA4`}
+                    >
+                      ✓ {count(row.checked ?? 0)}
                     </div>
                   )}
                 </td>
                 <td className="names">
                   <Services row={row} />
                 </td>
-                <td>{clock(row.first_seen_ms, now)}</td>
-                <td>{clock(row.last_seen_ms, now)}</td>
+                <td className="seen">
+                  {clock(row.last_seen_ms, now)}
+                  <div className="muted">first {clock(row.first_seen_ms, now)}</div>
+                </td>
               </tr>
             );
           })}
@@ -154,9 +251,10 @@ export function TlsFingerprints({ onUnauthorized }: { onUnauthorized: () => void
         and sites it went to. Never what was sent inside. Programs and services are named from the threat-intel
         database when it knows them. Suricata alerts on a fingerprint new on the network, new for a device or on
         the known-bad lists only while its TLS fingerprint rules are installed (they are out on the lab VM since 27
-        November 2026); the fingerprints are recorded here either way. &quot;✓ from the packets&quot;: that many of its handshakes were worked out
-        again here from the Client Hello in Suricata&apos;s saved packets (the connections it alerted on) and gave
-        the same JA4.
+        November 2026); the fingerprints are recorded here either way. A tag with a number opens what it counts: a
+        service&apos;s sites, or a fingerprint&apos;s other JA3s. &quot;✓&quot; under the connections: that many of its
+        handshakes were worked out again here from the Client Hello in Suricata&apos;s saved packets (the connections
+        it alerted on) and gave the same JA4.
       </p>
       {(data?.packet_only?.length ?? 0) > 0 && (
         <div className="differs">

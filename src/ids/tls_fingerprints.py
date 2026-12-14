@@ -10,6 +10,9 @@ handshake's here (``handshake``, ``record_handshakes``):
 - ``tls_fingerprints``: one row per device and client fingerprint, when it
   was first and last seen, how many connections used it, and the sites
   (SNI), server fingerprints (JA3S), JA3s and ALPNs seen with it;
+- ``tls_fingerprint_minutes``: each minute a device opened a connection
+  with a fingerprint, over the last 8 days, so the Devices page shows how
+  long each app was in use in its window (recorded since 14 Dec 2026);
 - ``tls_fingerprint_labels``: the app a person has said a fingerprint is
   (``set_label``), which the dashboard and the combined JSON show with it;
 - ``tls_servers``: the sites (SNI) each server address was reached as, so
@@ -20,7 +23,12 @@ handshake's here (``handshake``, ``record_handshakes``):
   in the threat-intel database): who runs the server, not the app;
 - ``tls_device_sites``: the sites (SNI) each device reached, when first and
   last and how many times, so the Devices page lists the services a device
-  reached in a window, each by when it last reached one of its sites.
+  reached in a window, each by when it last reached one of its sites. A
+  site counts once its server answered: a TLS record with the server's
+  hello (JA3S), or a QUIC record the server sent on the same flow. A QUIC
+  hello names its site in the device's first packet, so a device with no
+  internet would otherwise seem to reach every site it tried; its hellos
+  wait for their answer in ``tls_quic_waiting`` (``record_handshakes``).
 
 Without a person's name, ``fingerprint_list`` names what it can from the
 threat-intel database (data/intel/intel.db, scripts/download_intel_sources.py
@@ -60,6 +68,10 @@ MAX_JA3S = 10
 MAX_ALPN = 5
 MAX_LABEL = 100
 MAX_NOTE = 500
+# The minutes each fingerprint was used in, kept for the Devices page's
+# longest window (7 days) and a day more.
+MINUTE_MS = 60_000
+MINUTES_KEPT = 8 * 24 * 60
 # The legal-form words an address owner's name ends in, left out of it.
 _OWNER_SUFFIX_RE = re.compile(
     r"[\s,]+(inc|llc|l\.l\.c|ltd|limited|corporation|corp|co|company|gmbh|s\.?a|b\.?v|ag|plc|pte|pvt|private|srl|s\.?r\.?l|oy|ab|as|kg|sarl|sas|spa|jsc|ojsc|llp|lp)\.?$",
@@ -126,7 +138,29 @@ TABLES = (
         PRIMARY KEY (device, site)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS tls_quic_waiting (
+        flow_id INTEGER PRIMARY KEY,
+        device TEXT NOT NULL,
+        site TEXT NOT NULL,
+        time_ms INTEGER NOT NULL
+    )
+    """,
+    # Each minute a device opened a connection with a fingerprint: how long
+    # its app was in use (the Devices page). By the minute first, so the
+    # oldest go with a short range delete.
+    """
+    CREATE TABLE IF NOT EXISTS tls_fingerprint_minutes (
+        minute INTEGER NOT NULL,
+        device TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        PRIMARY KEY (minute, device, fingerprint)
+    ) WITHOUT ROWID
+    """,
 )
+# How long a QUIC hello waits for its server's answer before it is dropped
+# (servers answer in well under a second; a retry is a new hello).
+QUIC_WAIT_MS = 2 * 60 * 1000
 
 
 def create_tables(conn: sqlite3.Connection) -> None:
@@ -188,7 +222,24 @@ def handshake(event: Mapping[str, Any]) -> dict[str, Any] | None:
         "alpn": ",".join(str(item) for item in alpn) if isinstance(alpn, list) and alpn else None,
         "server": address(server),
         "time_ms": time_ms,
+        "flow_id": event.get("flow_id"),
     }
+
+
+def quic_record(event: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Which flow one Suricata ``quic`` record belongs to and who sent it:
+    {flow_id, sender, time_ms}; None for any other record. One its server
+    sent says the server answered the device's hello on that flow."""
+    if event.get("event_type") != "quic" or event.get("flow_id") is None:
+        return None
+    sender = address(event.get("src_ip"))
+    try:
+        time_ms = to_epoch_ms(parse_suricata_timestamp(str(event.get("timestamp"))))
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+    if sender is None:
+        return None
+    return {"flow_id": event["flow_id"], "sender": sender, "time_ms": time_ms}
 
 
 def _added(values: list[Any], value: Any, limit: int) -> list[Any]:
@@ -208,10 +259,20 @@ def _list(text: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def record_handshakes(conn: sqlite3.Connection, handshakes: Iterable[Mapping[str, Any]]) -> int:
-    """Adds the handshakes to ``tls_fingerprints``, ``tls_servers`` and
-    ``tls_device_sites`` (the caller commits); how many it added."""
+def record_handshakes(
+    conn: sqlite3.Connection,
+    handshakes: Iterable[Mapping[str, Any]],
+    quic_records: Iterable[Mapping[str, Any]] = (),
+) -> int:
+    """Adds the handshakes to ``tls_fingerprints``, ``tls_fingerprint_minutes``
+    (the minutes older than ``MINUTES_KEPT`` before the newest go),
+    ``tls_servers`` and, once their server answered, ``tls_device_sites``
+    (the caller commits); how many it added. A TLS handshake's site counts
+    when its record has the server's hello; a QUIC hello's waits for a
+    record its server sent on the same flow (``quic_records``, from
+    ``quic_record``)."""
     count = 0
+    newest_shake = None
     for shake in handshakes:
         key = (shake["device"], shake["fingerprint"])
         row = conn.execute(
@@ -244,6 +305,11 @@ def record_handshakes(conn: sqlite3.Connection, handshakes: Iterable[Mapping[str
                 json.dumps(_added(_list(alpn), shake.get("alpn"), MAX_ALPN)),
             ),
         )
+        conn.execute(
+            "INSERT OR IGNORE INTO tls_fingerprint_minutes (minute, device, fingerprint) VALUES (?, ?, ?)",
+            (shake["time_ms"] // MINUTE_MS, *key),
+        )
+        newest_shake = max(newest_shake or 0, shake["time_ms"])
         if shake.get("server") and shake.get("site"):
             conn.execute(
                 """
@@ -257,19 +323,49 @@ def record_handshakes(conn: sqlite3.Connection, handshakes: Iterable[Mapping[str
                 (shake["server"], shake["site"].lower(), shake["time_ms"], shake["time_ms"]),
             )
         if shake.get("site"):
-            conn.execute(
-                """
-                INSERT INTO tls_device_sites (device, site, first_seen, last_seen, connections)
-                VALUES (?, ?, ?, ?, 1)
-                ON CONFLICT (device, site) DO UPDATE SET
-                    first_seen = MIN(first_seen, excluded.first_seen),
-                    last_seen = MAX(last_seen, excluded.last_seen),
-                    connections = connections + 1
-                """,
-                (shake["device"], shake["site"].lower(), shake["time_ms"], shake["time_ms"]),
-            )
+            if shake["protocol"] == "tls" and shake.get("ja3s"):
+                _reached(conn, shake["device"], shake["site"], shake["time_ms"])
+            elif shake["protocol"] == "quic" and shake.get("flow_id") is not None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO tls_quic_waiting (flow_id, device, site, time_ms) "
+                    "VALUES (?, ?, ?, ?)",
+                    (shake["flow_id"], shake["device"], shake["site"].lower(), shake["time_ms"]),
+                )
         count += 1
+    if newest_shake is not None:
+        conn.execute(
+            "DELETE FROM tls_fingerprint_minutes WHERE minute < ?",
+            (newest_shake // MINUTE_MS - MINUTES_KEPT,),
+        )
+    newest = None
+    for record in quic_records:
+        newest = max(newest or 0, record["time_ms"])
+        row = conn.execute(
+            "SELECT device, site FROM tls_quic_waiting WHERE flow_id = ?", (record["flow_id"],)
+        ).fetchone()
+        # A record the device sent itself is no answer.
+        if row is None or address(row[0]) == record["sender"]:
+            continue
+        _reached(conn, row[0], row[1], record["time_ms"])
+        conn.execute("DELETE FROM tls_quic_waiting WHERE flow_id = ?", (record["flow_id"],))
+    if newest is not None:
+        conn.execute("DELETE FROM tls_quic_waiting WHERE time_ms < ?", (newest - QUIC_WAIT_MS,))
     return count
+
+
+def _reached(conn: sqlite3.Connection, device: str, site: str, time_ms: int) -> None:
+    """The device reached the site (its server answered) at ``time_ms``."""
+    conn.execute(
+        """
+        INSERT INTO tls_device_sites (device, site, first_seen, last_seen, connections)
+        VALUES (?, ?, ?, ?, 1)
+        ON CONFLICT (device, site) DO UPDATE SET
+            first_seen = MIN(first_seen, excluded.first_seen),
+            last_seen = MAX(last_seen, excluded.last_seen),
+            connections = connections + 1
+        """,
+        (device, site.lower(), time_ms, time_ms),
+    )
 
 
 def server_sites(conn: sqlite3.Connection, addresses: Iterable[Any]) -> dict[str, list[str]]:
@@ -519,9 +615,16 @@ def fingerprint_list(db_path: Path | str, intel_db: Path | str | None = None) ->
         hellos = conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'tls_hellos'"
         ).fetchone()[0] > 0
-        checked = (
-            "(SELECT COUNT(*) FROM tls_hellos AS h WHERE h.client = f.device AND h.ja4 = f.fingerprint)"
-            if hellos else "0"
+        # The Client Hellos counted once for every device and JA4 (counted
+        # for each fingerprint, they were all read again for each one).
+        checked, hello_counts = (
+            (
+                "COALESCE(h.hellos, 0)",
+                """LEFT JOIN (
+                    SELECT client, ja4, COUNT(*) AS hellos FROM tls_hellos GROUP BY client, ja4
+                ) AS h ON h.client = f.device AND h.ja4 = f.fingerprint""",
+            )
+            if hellos else ("0", "")
         )
         rows = conn.execute(
             f"""
@@ -533,6 +636,7 @@ def fingerprint_list(db_path: Path | str, intel_db: Path | str | None = None) ->
                    {checked} AS checked
             FROM tls_fingerprints AS f
             LEFT JOIN tls_fingerprint_labels AS l ON l.fingerprint = f.fingerprint
+            {hello_counts}
             ORDER BY f.last_seen DESC
             """
         ).fetchall()

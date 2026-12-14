@@ -1,0 +1,20 @@
+# Rotates Suricata's logs daily; installed as /etc/logrotate.d/suricata in
+# place of the Suricata package's, which rotated them weekly (the global
+# default): eve.json reached 2.1 GB in a week (11 Dec 2026), and rotating it
+# copies, truncates and gzips the whole file at once. 98 kept: the same 14
+# weeks the package's 14 weekly copies kept. Otherwise the package's
+# settings. copytruncate keeps the file Suricata writes to, and the
+# collector notices the truncation: it reads what it hadn't yet from the
+# copy (eve.json.1.gz), then the new lines from the start
+# (src/ids/rotated_logs.py).
+/var/log/suricata/*.log /var/log/suricata/*.json {
+	daily
+	rotate 98
+	missingok
+	compress
+	copytruncate
+	sharedscripts
+	postrotate
+		/usr/bin/kill -HUP $(cat /var/run/suricata/suricata.pid)
+	endscript
+}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sqlite3
@@ -165,6 +166,31 @@ def test_the_list_is_made_again_when_the_index_is_newer(tmp_path):
         conn.execute("PRAGMA user_version = 1")
     assert ensure(index, listed, config)
     assert rule_page(listed, [])["rows"][0]["category"] == "OS-WINDOWS"
+
+
+def test_the_list_is_made_as_the_dashboard_starts(db_path, tmp_path):
+    (tmp_path / "classification.config").write_text(SURICATA_CLASSES)
+    listed = tmp_path / "rule_list.db"
+    app = create_app(
+        db_path=db_path, ids_sources={"suricata": {"config_file": str(tmp_path / "suricata.yaml")}}, token=TOKEN,
+        rule_intelligence=None, web_dist=None, engines=("suricata",),
+        rule_index=_index(tmp_path), rule_list=listed,
+    )
+    assert not listed.exists()
+
+    asyncio.run(_started(app))
+    app.state.rule_list_thread.join(30)
+
+    assert rule_page(listed, [])["total"] == 5
+    # Without a rule index there's nothing to make.
+    bare = create_app(db_path=db_path, ids_sources={}, token=TOKEN, web_dist=None)
+    asyncio.run(_started(bare))
+    assert not hasattr(bare.state, "rule_list_thread")
+
+
+async def _started(app):
+    async with app.router.lifespan_context(app):
+        pass
 
 
 def test_the_rules_page_lists_rules_and_their_state(db_path, tmp_path):
