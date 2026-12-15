@@ -324,10 +324,13 @@ run scripts/restore_backup.py" line and the headline "Database damaged".
 
 `capture` is each engine's packets and dropped packets over the last hour
 (`minutes` covered, fewer after it started), from the statistics the
-engines write every minute: Snort's perf_monitor file
-(`IDS_SNORT_PERF_FILE`, counts for each minute) and Suricata's `stats.log`
-(`IDS_SURICATA_STATS_FILE`, totals since it started, which leaves out
-counters that are 0). An engine whose file can't be read is `null`. A
+engines write: Snort's perf_monitor file (`IDS_SNORT_PERF_FILE`, counts
+for each minute) and Suricata's `stats.log` (`IDS_SURICATA_STATS_FILE`,
+totals since it started every 8 seconds, which leaves out counters that
+are 0; read back as far as the hour takes, its newest block left out, as
+it may be half written). An engine whose file can't be read is `null`, as
+is Suricata's when its file holds no complete block or only one of the
+hour (just after the nightly rotation). A
 dropped packet is one the engine never looked at, so its alerts are
 missing. The panel shows "Dropped packets, last hour" with each engine's
 "0 of 4,612"; more than 0 turns it red.
