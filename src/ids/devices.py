@@ -43,11 +43,13 @@ APPS_SHOWN = 30
 PEERS_SHOWN = 10
 # Up to this many alerts in the window, the device list reads them by
 # time; past it, it counts each address from its own index, which holds
-# every stored alert in a few MB (a day of alerts read by time took 0.2 s,
-# the index 0.02 s).
+# every stored alert in about 12 MB (a day of alerts read by time took
+# 0.2 s, the index 0.02 s).
 LIST_BY_TIME_UP_TO = 5000
-# A device's alerts in the window: what its page is counted from.
-DEVICE_COLUMNS = "engine, gid, sid, rev, msg, src_addr, dst_addr, event_ts_utc, app"
+# A device's alerts in the window: what its page is counted from, all of it
+# in the address indexes (ids/schema.py), so the alerts themselves (about
+# 2 KB each) are not read; a rule's message is read from its newest alert.
+DEVICE_COLUMNS = "id, engine, gid, sid, rev, src_addr, dst_addr, event_ts_utc, app"
 
 
 def is_device(value: Any) -> bool:
@@ -206,9 +208,9 @@ def _device(
     values = {"since": since_ms, "until": now_ms, **spellings, **engine_names}
     # Its alerts, from it or to it, read once into a table of this
     # connection's own that everything below is counted from: each side
-    # from its own address index (address, engine, time). Asked for both
-    # sides at once, SQLite read every alert in the window by time, and
-    # did so for each count.
+    # from its own address index alone, which holds all of DEVICE_COLUMNS.
+    # Asked for both sides at once, SQLite read every alert in the window
+    # by time, and did so for each count.
     in_window = f"event_ts_utc >= :since AND event_ts_utc <= :until AND {engine_sql}"
     conn.execute("PRAGMA temp_store = MEMORY")
     conn.execute("DROP TABLE IF EXISTS temp.device_alerts")
@@ -241,6 +243,22 @@ def _device(
         first_ms = first if first_ms is None else min(first_ms, first)
         last_ms = last if last_ms is None else max(last_ms, last)
 
+    grouped = conn.execute(
+        f"""
+        SELECT engine, gid, sid, rev, MAX(id), COUNT(*) AS alerts,
+               SUM(src_addr IN {stored}), SUM(dst_addr IN {stored}), MAX(event_ts_utc)
+        {mine}
+        GROUP BY engine, gid, sid, rev
+        ORDER BY alerts DESC, engine, gid, sid, rev
+        LIMIT {RULES_SHOWN}
+        """,
+        values,
+    ).fetchall()
+    # Each rule's message, from its newest alert: one alert read a rule.
+    newest = [row[4] for row in grouped]
+    messages = dict(
+        conn.execute(f"SELECT id, msg FROM alerts WHERE id IN ({', '.join('?' * len(newest))})", newest)
+    ) if newest else {}
     rules = [
         {
             "engine": engine,
@@ -248,24 +266,14 @@ def _device(
             "gid": gid,
             "sid": sid,
             "rev": rev,
-            "message": str(message or "").strip(),
+            "message": str(messages.get(newest_id) or "").strip(),
             "alerts": count,
             "from": sent or 0,
             "to": received or 0,
             # When its newest alert was.
             "last_ms": last,
         }
-        for engine, gid, sid, rev, message, count, sent, received, last in conn.execute(
-            f"""
-            SELECT engine, gid, sid, rev, MAX(msg), COUNT(*) AS alerts,
-                   SUM(src_addr IN {stored}), SUM(dst_addr IN {stored}), MAX(event_ts_utc)
-            {mine}
-            GROUP BY engine, gid, sid, rev
-            ORDER BY alerts DESC, engine, gid, sid, rev
-            LIMIT {RULES_SHOWN}
-            """,
-            values,
-        )
+        for engine, gid, sid, rev, newest_id, count, sent, received, last in grouped
     ]
 
     step_ms = chart_step_ms(now_ms - since_ms)

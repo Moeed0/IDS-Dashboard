@@ -169,6 +169,38 @@ def test_the_device_list_is_the_same_counted_from_the_address_indexes(lab, monke
     assert device_screen(path, length="1 day", now_ms=now)["devices"] == by_time
 
 
+def test_a_device_page_reads_its_alerts_from_the_address_indexes_alone(lab, monkeypatch):
+    path, now = lab
+    connect = sqlite3.connect
+    statements = []
+
+    def traced(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr("ids.devices.sqlite3.connect", traced)
+    device = device_screen(path, PHONE, length="1 day", now_ms=now)["device"]
+
+    # The statement that reads its alerts, as it ran (its values written in).
+    start = "INSERT INTO temp.device_alerts "
+    (read,) = [" ".join(statement.split()) for statement in statements if start in " ".join(statement.split())]
+    with closing(connect(path)) as conn:
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + read.split(start, 1)[1])]
+    # Each side from its address index, without reading the alerts.
+    assert [step.split(" (")[0] for step in plan if step.startswith(("SCAN alerts", "SEARCH alerts"))] == [
+        "SEARCH alerts USING COVERING INDEX idx_alerts_src_addr",
+        "SEARCH alerts USING COVERING INDEX idx_alerts_dst_addr",
+    ]
+    # Each rule's message, read from its newest alert.
+    assert {rule["rule"]: rule["message"] for rule in device["rules"]} == {
+        "2009208": "ET MALWARE Conficker",
+        "59597": "SERVER-OTHER WolfSSL",
+        "65062": "SERVER-OTHER ntpd",
+        "116:444": "(ipv4) IPv4 option set",
+    }
+
+
 def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
     path, now = lab
     shakes = [

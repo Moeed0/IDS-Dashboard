@@ -261,8 +261,12 @@ FILTER_INDEXES = {
     "idx_alerts_service": "lower(service), engine, event_ts_utc",
     "idx_alerts_app": "lower(app), engine, event_ts_utc",
     "idx_alerts_sid": "sid, gid, rev, engine, event_ts_utc",
-    "idx_alerts_src_addr": "src_addr, engine, event_ts_utc",
-    "idx_alerts_dst_addr": "dst_addr, engine, event_ts_utc",
+    # The addresses' also hold what the Devices page counts a device's
+    # alerts by (the other address, the rule, the app), so it reads them
+    # alone (ids/devices.py): an alert is about 2 KB, and a week of the
+    # router's (71,687) took 17 s to read from disk (15 Dec 2026).
+    "idx_alerts_src_addr": "src_addr, engine, event_ts_utc, dst_addr, gid, sid, rev, app",
+    "idx_alerts_dst_addr": "dst_addr, engine, event_ts_utc, src_addr, gid, sid, rev, app",
     "idx_alerts_src_port": "src_port, engine, event_ts_utc",
     "idx_alerts_dst_port": "dst_port, engine, event_ts_utc",
 }
@@ -283,7 +287,19 @@ def _fill_app(conn: sqlite3.Connection) -> None:
 
 
 def _create_filter_indexes(conn: sqlite3.Connection) -> None:
+    """Creates the filter indexes, and makes one again whose columns have
+    changed (as the addresses' did on 15 Dec 2026): it reads every alert,
+    once, when the collector starts."""
+    made = {
+        name: " ".join(sql.split())
+        for name, sql in conn.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'alerts' AND sql IS NOT NULL"
+        )
+    }
     for name, columns in FILTER_INDEXES.items():
+        wanted = " ".join(f"CREATE INDEX {name} ON alerts({columns})".split())
+        if made.get(name, wanted) != wanted:
+            conn.execute(f"DROP INDEX {name}")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON alerts({columns})")
 
 
