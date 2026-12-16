@@ -405,7 +405,9 @@ class AlertFilter:
     ``app`` (the application OpenAppID named, Snort's alerts only) that
     value, in any case; ``rule`` (gid, sid, rev; None for any) that rule;
     ``source`` and ``destination`` an address or network (parse_network);
-    ``port`` that port on either side. ``last`` takes only the newest that many of them, and with ``each`` that
+    ``address`` one address on either side (parse_address: its alerts from
+    it and to it, as the Devices page takes a device's); ``port`` that port
+    on either side. ``last`` takes only the newest that many of them, and with ``each`` that
     many of each engine (a download of the side-by-side lists)."""
 
     engine: str | None = None
@@ -420,6 +422,7 @@ class AlertFilter:
     rule: tuple[int | None, int | None, int | None] | None = None
     source: str = ""
     destination: str = ""
+    address: str = ""
     port: int | None = None
     last: int | None = None
     each: bool = False
@@ -459,6 +462,27 @@ def parse_network(text: str, name: str = "address") -> str:
             f"{name} must be an address or a network, like 192.168.50.122, "
             "192.168.50.0/24 or 192.168.50."
         ) from None
+
+
+def parse_address(text: str) -> str:
+    """One address in its short form (192.168.50.165, fe80::1), for the
+    filter that takes its alerts from it and to it; "" when empty.
+    ValueError otherwise, a network too."""
+    text = text.strip()
+    if not text:
+        return ""
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        raise ValueError("address must be one address, like 192.168.50.165 or fe80::1") from None
+
+
+def address_spellings(address: str) -> dict[str, str]:
+    """The ways an address may be stored, as SQL parameters: short, and
+    IPv6 written out in full."""
+    found = ipaddress.ip_address(address)
+    forms = dict.fromkeys([str(found), found.exploded])
+    return {f"address{index}": form for index, form in enumerate(forms)}
 
 
 @lru_cache(maxsize=65_536)
@@ -525,6 +549,14 @@ def _filter_sql(chosen: AlertFilter, engines: Sequence[str]) -> tuple[str, dict[
         if value:
             conditions.append(f"in_network({column}, :{column})")
             parameters[column] = value
+    if chosen.address:
+        # Each side from its own address index (ids/schema.py), as the
+        # Devices page reads a device's alerts: a week of the router's took
+        # 0.03 s to count (16 Dec 2026).
+        spellings = address_spellings(chosen.address)
+        stored = ", ".join(f":{name}" for name in spellings)
+        conditions.append(f"(src_addr IN ({stored}) OR dst_addr IN ({stored}))")
+        parameters.update(spellings)
     if chosen.port is not None:
         conditions.append("(src_port = :port OR dst_port = :port)")
         parameters["port"] = int(chosen.port)
@@ -1119,8 +1151,10 @@ def _cut(
     db_path: Path | str, chosen: AlertFilter, engines: Sequence[str],
 ) -> tuple[AlertFilter, int | None]:
     """``chosen`` up to the latest complete time when it takes more than one
-    engine's alerts (see complete_window_end), and that time; one engine's
-    alerts need no waiting for the other's (None)."""
+    engine's alerts (see complete_window_end), and where it then ends: that
+    time, or its own end when that is earlier (the Devices page's, at its
+    last update); one engine's alerts need no waiting for the other's
+    (None)."""
     taken = [chosen.engine] if chosen.engine else list(engines)
     if len(taken) < 2:
         return chosen, None
@@ -1129,7 +1163,7 @@ def _cut(
         return chosen, None
     complete_ms = _ms(complete)
     until = complete_ms if chosen.until_ms is None else min(chosen.until_ms, complete_ms)
-    return replace(chosen, until_ms=until), complete_ms
+    return replace(chosen, until_ms=until), until
 
 
 def _selection_groups(chosen: AlertFilter, engines: Sequence[str]) -> list[AlertFilter]:
@@ -1192,9 +1226,9 @@ def selection(
     """What a download or send of the alerts ``chosen`` takes would hold,
     before it is built: how many alerts of each engine (``alerts``; an
     engine with none left out) and in all, the first and last one's time
-    (null without alerts), the latest complete time it stops at with more
-    than one engine (``complete_end_ms``, else null), and the most one file
-    holds."""
+    (null without alerts), where it stops with more than one engine: the
+    latest complete time, or its ``until_ms`` when that is earlier
+    (``complete_end_ms``, else null), and the most one file holds."""
     cut, complete_ms = _cut(db_path, chosen, engines)
     with closing(_connect_filtering(db_path)) as connection:
         counts = _selection_counts(connection, cut, engines)
@@ -1270,9 +1304,12 @@ def selection_export(
         if chosen.last is not None
         else re.sub(r"[^0-9a-z]+", "", label.lower().replace("minutes", "min"))
     )
+    # A device's alerts (the Devices page's file) end with its address, so
+    # the files of two devices of one time are told apart.
+    device = f"_{chosen.address.replace(':', '-')}" if chosen.address else ""
     packets = document.get("packets", [])
     return {
-        "filename": f"{'_'.join(taken)}_combined_{start:%Y%m%d_%H%M}_{slug}.json",
+        "filename": f"{'_'.join(taken)}_combined_{start:%Y%m%d_%H%M}_{slug}{device}.json",
         "json": serialize_combined_detections(document),
         "start_ms": start_ms,
         "end_ms": end_ms,

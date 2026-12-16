@@ -198,9 +198,9 @@ def test_a_site_counts_for_a_device_only_once_its_server_answered(tmp_path):
 def test_each_minute_a_fingerprint_was_used_in_is_kept_eight_days(tmp_path):
     path = _database(tmp_path)
     start = 1_765_000_000_000 // MINUTE_MS * MINUTE_MS
-    minutes = "SELECT minute, device, fingerprint FROM tls_fingerprint_minutes ORDER BY minute"
+    minutes = "SELECT minute, device, fingerprint, connections FROM tls_fingerprint_minutes ORDER BY minute"
     with closing(connect_database(path)) as conn:
-        # Two connections in one minute count it once.
+        # Two connections in one minute: the minute once, with both counted.
         record_handshakes(conn, [
             _shake("tls", "a.example", start),
             _shake("tls", "a.example", start + 30_000),
@@ -209,7 +209,7 @@ def test_each_minute_a_fingerprint_was_used_in_is_kept_eight_days(tmp_path):
         conn.commit()
         first = start // MINUTE_MS
         assert conn.execute(minutes).fetchall() == [
-            (first, "192.168.50.120", "q13d_test"), (first + 1, "192.168.50.120", "q13d_test"),
+            (first, "192.168.50.120", "q13d_test", 2), (first + 1, "192.168.50.120", "q13d_test", 1),
         ]
         # A connection more than MINUTES_KEPT later: the minutes before then go.
         later = start + (MINUTES_KEPT + 1) * MINUTE_MS
@@ -217,6 +217,28 @@ def test_each_minute_a_fingerprint_was_used_in_is_kept_eight_days(tmp_path):
         conn.commit()
         assert [row[0] for row in conn.execute(minutes)] == [first + 1, later // MINUTE_MS]
         assert conn.execute("SELECT connections FROM tls_fingerprints").fetchone() == (4,)
+
+
+def test_a_minute_recorded_before_the_connections_were_counted_has_no_count(tmp_path):
+    path = tmp_path / "ids_live.db"
+    start = 1_765_000_000_000 // MINUTE_MS * MINUTE_MS
+    first = start // MINUTE_MS
+    with closing(sqlite3.connect(path)) as conn:
+        # The table as it was before 16 Dec 2026, with a minute in it.
+        conn.execute(
+            "CREATE TABLE tls_fingerprint_minutes (minute INTEGER NOT NULL, device TEXT NOT NULL, "
+            "fingerprint TEXT NOT NULL, PRIMARY KEY (minute, device, fingerprint)) WITHOUT ROWID"
+        )
+        conn.execute("INSERT INTO tls_fingerprint_minutes VALUES (?, '192.168.50.120', 'q13d_test')", (first,))
+        conn.commit()
+    with closing(connect_database(path)) as conn:
+        ensure_schema(conn)
+        # A connection more in that minute leaves its count unknown; the next is counted.
+        record_handshakes(conn, [_shake("tls", "a.example", start + 1_000), _shake("tls", "a.example", start + 61_000)])
+        conn.commit()
+        assert conn.execute(
+            "SELECT minute, connections FROM tls_fingerprint_minutes ORDER BY minute"
+        ).fetchall() == [(first, None), (first + 1, 1)]
 
 
 def test_a_quic_record_gives_its_flow_and_who_sent_it():

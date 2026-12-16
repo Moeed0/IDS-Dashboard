@@ -72,6 +72,7 @@ from ids.dashboard_data import (
     live,
     offline_rule_intelligence,
     overview,
+    parse_address,
     parse_network,
     parse_rule,
     rule_pairs,
@@ -212,6 +213,7 @@ def _alert_filter(request: Request, engines: Sequence[str]) -> AlertFilter:
         rule = parse_rule(params.get("rule", ""))
         source = parse_network(params.get("source", ""), "source")
         destination = parse_network(params.get("destination", ""), "destination")
+        address = parse_address(params.get("address", ""))
     except ValueError as error:
         raise BadRequest(str(error)) from None
     return AlertFilter(
@@ -227,6 +229,7 @@ def _alert_filter(request: Request, engines: Sequence[str]) -> AlertFilter:
         rule=rule,
         source=source,
         destination=destination,
+        address=address,
         port=_int_param(request, "port", minimum=0, maximum=65535),
         last=_int_param(request, "last", minimum=1, maximum=MAX_LAST),
         each=params.get("each", "").lower() in {"1", "true", "yes"},

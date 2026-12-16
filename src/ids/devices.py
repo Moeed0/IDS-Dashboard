@@ -2,8 +2,9 @@
 and for the one chosen, over the window, its alerts (each rule, how many
 were from it and to it), its activity (alerts per step, by engine, and
 the addresses it talked to most), its apps (as Snort's OpenAppID named its
-connections, and the programs its TLS fingerprints name, each with the
-minutes it was in use: with an alert, or with a connection opened), the
+connections, and the programs its TLS fingerprints name, each with its
+alerts or connections and the minutes it was in use: with an alert, or
+with a connection opened), the
 services it reached (by the sites its TLS connections
 named, each with when it last reached one) and the TLS fingerprints it used
 (ids/tls_fingerprints.py).
@@ -26,7 +27,7 @@ from typing import Any
 from ids.combined_detections import WINDOW_LENGTHS
 from ids.config import KNOWN_ENGINES
 from ids.device_names import given_names, names_of
-from ids.dashboard_data import rule_name
+from ids.dashboard_data import address_spellings, rule_name
 from ids.tls_fingerprints import MINUTE_MS, Intel, fingerprint_list
 from ids.uptime import off_during
 
@@ -78,13 +79,6 @@ def _is_address(value: Any) -> bool:
     except ValueError:
         return False
     return True
-
-
-def _spellings(address: str) -> dict[str, str]:
-    """The ways an address may be stored: short, and IPv6 written out."""
-    found = ipaddress.ip_address(address)
-    forms = dict.fromkeys([str(found), found.exploded])
-    return {f"address{index}": form for index, form in enumerate(forms)}
 
 
 def chart_step_ms(window_ms: int) -> int:
@@ -183,6 +177,7 @@ def device_screen(
             if is_device(row["device"]) and _short(row["device"]) == address and (row["last_seen_ms"] or 0) >= since_ms
         ]
         device["app_minutes"] = program_minutes(device["fingerprints"], used)
+        device["app_connections"] = program_connections(device["fingerprints"], used)
     return {
         "length": length,
         "start_ms": since_ms,
@@ -203,7 +198,7 @@ def _device(
     off_periods: Sequence[tuple[int, int]],
 ) -> dict[str, Any]:
     engine_sql, engine_names = _engine_list(engines)
-    spellings = _spellings(address)
+    spellings = address_spellings(address)
     stored = f"({', '.join(':' + name for name in spellings)})"
     values = {"since": since_ms, "until": now_ms, **spellings, **engine_names}
     # Its alerts, from it or to it, read once into a table of this
@@ -378,35 +373,67 @@ def _services(
     return sorted(services, key=lambda service: (-service["last_ms"], service["name"]))
 
 
-def _minutes_used(conn: sqlite3.Connection, address: str, since_ms: int, now_ms: int) -> dict[str, set[int]]:
-    """The minutes in the window the device opened a connection in, for
-    each fingerprint it used; none in a database from before the collector
-    kept them (14 Dec 2026)."""
-    if not conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tls_fingerprint_minutes'"
-    ).fetchone():
+def _minutes_used(
+    conn: sqlite3.Connection, address: str, since_ms: int, now_ms: int,
+) -> dict[str, dict[int, int | None]]:
+    """For each fingerprint the device used, the minutes in the window it
+    opened a connection in, each with how many it opened (None: a minute
+    from before the collector counted them, 16 Dec 2026); none in a
+    database from before the collector kept the minutes (14 Dec 2026)."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tls_fingerprint_minutes)")}
+    if not columns:
         return {}
-    spellings = _spellings(address)
+    # Not counted yet while the collector, which adds the counts, has not
+    # started since they were added.
+    opened = "connections" if "connections" in columns else "NULL"
+    spellings = address_spellings(address)
     stored = f"({', '.join(':' + name for name in spellings)})"
-    used: dict[str, set[int]] = {}
-    for fingerprint, minute in conn.execute(
+    used: dict[str, dict[int, int | None]] = {}
+    for fingerprint, minute, connections in conn.execute(
         f"""
-        SELECT fingerprint, minute FROM tls_fingerprint_minutes
+        SELECT fingerprint, minute, {opened} FROM tls_fingerprint_minutes
         WHERE minute >= :first AND minute <= :last AND device IN {stored}
         """,
         {"first": since_ms // MINUTE_MS, "last": now_ms // MINUTE_MS, **spellings},
     ):
-        used.setdefault(fingerprint, set()).add(minute)
+        used.setdefault(fingerprint, {})[minute] = connections
     return used
 
 
-def program_minutes(fingerprints: Sequence[dict[str, Any]], used: dict[str, set[int]]) -> dict[str, int]:
+def _program(row: dict[str, Any]) -> str | None:
+    """The program a fingerprint names: the name given in the lab, else the
+    threat-intel database's."""
+    return row.get("app") or (row.get("known_app") or {}).get("name")
+
+
+def program_minutes(fingerprints: Sequence[dict[str, Any]], used: dict[str, dict[int, int | None]]) -> dict[str, int]:
     """For each program its fingerprints name (the name given in the lab,
     else the threat-intel database's), how many minutes it was in use: the
     minutes any of its fingerprints opened a connection in, each once."""
     programs: dict[str, set[int]] = {}
     for row in fingerprints:
-        program = row.get("app") or (row.get("known_app") or {}).get("name")
+        program = _program(row)
         if program and row["fingerprint"] in used:
-            programs.setdefault(program, set()).update(used[row["fingerprint"]])
+            programs.setdefault(program, set()).update(used[row["fingerprint"]].keys())
     return {program: len(minutes) for program, minutes in programs.items()}
+
+
+def program_connections(
+    fingerprints: Sequence[dict[str, Any]], used: dict[str, dict[int, int | None]],
+) -> dict[str, int]:
+    """For each program its fingerprints name, how many connections they
+    opened in the window, when that is known: each of its fingerprints used
+    in the window (``fingerprints``) has its minutes there, every one
+    counted (since 16 Dec 2026). A program whose count is not known is left
+    out."""
+    totals: dict[str, int | None] = {}
+    for row in fingerprints:
+        program = _program(row)
+        if not program:
+            continue
+        # A fingerprint last used in the window without a minute there was
+        # used before the minutes were kept.
+        counts = list(used.get(row["fingerprint"], {}).values()) or [None]
+        before = totals.get(program, 0)
+        totals[program] = None if before is None or None in counts else before + sum(counts)
+    return {program: total for program, total in totals.items() if total is not None}

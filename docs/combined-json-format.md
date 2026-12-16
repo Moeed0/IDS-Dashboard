@@ -1,7 +1,9 @@
 # Combined Snort + Suricata JSON (schema `ids.combined-detections` 14.7)
 
 Built in the **Alert Explorer** from the alerts its filters choose ("Download
-JSON", or "Send" to the LLM PC), or by the API for a whole time window (5
+JSON", or "Send" to the LLM PC), on the **Devices** page from one device's
+alerts, from it and to it, in the time chosen (the same buttons; the file's
+name ends with its address), or by the API for a whole time window (5
 minutes to 7 days). The file is meant for analysis and LLM training. It is a
 timeline of the packets the two engines alerted on, oldest first:
 

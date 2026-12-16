@@ -220,6 +220,7 @@ def test_alert_list_parameters_are_checked(db_path):
     assert error(source="router") == (
         "source must be an address or a network, like 192.168.50.122, 192.168.50.0/24 or 192.168.50."
     )
+    assert error(address="192.168.50.0/24") == "address must be one address, like 192.168.50.165 or fe80::1"
     assert error(last="0") == "last must be from 1 to 150000"
     assert error(port="70000") == "port must be from 0 to 65535"
     assert error(range="All stored", since_ms="1") == "give range or since_ms, not both"
@@ -482,6 +483,32 @@ def test_the_filtered_download_and_what_it_would_hold(db_path):
     assert json.loads(body)["alerts"] == {"suricata": 1}
     status, _, body = _get(app, "/export/selection/file", severity="1")
     assert (status, json.loads(body)) == (404, {"error": "no alerts match the filters"})
+
+
+def test_a_devices_alerts_download_with_its_address_in_the_name(db_path):
+    connection = sqlite3.connect(db_path)
+    connection.execute("UPDATE alerts SET src_addr = '192.168.50.165' WHERE sid = 2001119")
+    connection.execute("UPDATE alerts SET dst_addr = '192.168.50.165' WHERE sid = 444")
+    # A later Snort alert: both engines' are stored up to 12:40:07.
+    connection.execute(
+        "INSERT INTO alerts (engine, event_ts_utc, gid, sid, msg, severity, raw_json) "
+        "VALUES ('snort', ?, 116, 444, '(ipv4) IPv4 option set', 3, '{}')",
+        (_ms(2026, 11, 3, 12, 40, 30),),
+    )
+    connection.commit()
+    connection.close()
+    app = _app(db_path)
+    window = {"since_ms": str(_ms(2026, 11, 3, 12, 38)), "until_ms": str(_ms(2026, 11, 3, 12, 41))}
+
+    # From it and to it, up to where both engines' alerts are stored.
+    status, _, body = _get(app, "/export/selection", address="192.168.50.165", **window)
+    assert (status, json.loads(body)["alerts"]) == (200, {"snort": 1, "suricata": 1})
+    status, headers, body = _get(app, "/export/selection/file", address="192.168.50.165", **window)
+    assert status == 200
+    assert headers["content-disposition"] == (
+        'attachment; filename="snort_suricata_combined_20261103_1238_2min_192.168.50.165.json"'
+    )
+    assert json.loads(body)["alerts"] == {"snort": 1, "suricata": 1}
 
 
 def _sending_app(db_path, sender, url="http://192.168.50.20:8000/ids"):

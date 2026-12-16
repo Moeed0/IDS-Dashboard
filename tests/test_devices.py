@@ -258,11 +258,53 @@ def test_each_program_has_the_minutes_any_of_its_fingerprints_was_used_in(lab):
     set_label(path, "t13d_one", "Chrome", now_ms=now)
     set_label(path, "t13d_two", "Chrome", now_ms=now)
 
-    assert device_screen(path, PHONE, length="1 day", now_ms=now)["device"]["app_minutes"] == {"Chrome": 2}
+    device = device_screen(path, PHONE, length="1 day", now_ms=now)["device"]
+    assert device["app_minutes"] == {"Chrome": 2}
+    # Its connections in the window: not the one two days before.
+    assert device["app_connections"] == {"Chrome": 3}
+    # A minute from before the collector counted them: its count isn't known.
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("UPDATE tls_fingerprint_minutes SET connections = NULL WHERE fingerprint = 't13d_two' AND minute = ?",
+                     (minute // 60_000 + 1,))
+        conn.commit()
+    device = device_screen(path, PHONE, length="1 day", now_ms=now)["device"]
+    assert (device["app_minutes"], device["app_connections"]) == ({"Chrome": 2}, {})
     # Before the collector kept the minutes: none.
     with closing(sqlite3.connect(path)) as conn:
         conn.execute("DROP TABLE tls_fingerprint_minutes")
-    assert device_screen(path, PHONE, length="1 day", now_ms=now)["device"]["app_minutes"] == {}
+    device = device_screen(path, PHONE, length="1 day", now_ms=now)["device"]
+    assert (device["app_minutes"], device["app_connections"]) == ({}, {})
+
+
+def test_a_program_used_in_the_window_before_its_minutes_were_kept_has_no_count(lab):
+    path, now = lab
+    minute = now // 60_000 * 60_000 - 10 * 60_000
+    with closing(connect_database(path)) as conn:
+        record_handshakes(conn, [_shake("t13d_one", minute), _shake("t13d_two", minute)])
+        conn.commit()
+        # t13d_two's minute, as if it was used before the minutes were kept.
+        conn.execute("DELETE FROM tls_fingerprint_minutes WHERE fingerprint = 't13d_two'")
+        conn.commit()
+    set_label(path, "t13d_one", "Chrome", now_ms=now)
+    set_label(path, "t13d_two", "Chrome", now_ms=now)
+
+    device = device_screen(path, PHONE, length="1 day", now_ms=now)["device"]
+    assert (device["app_minutes"], device["app_connections"]) == ({"Chrome": 1}, {})
+
+
+def test_a_dashboard_started_before_the_collector_added_the_counts_shows_none(lab):
+    path, now = lab
+    minute = now // 60_000 * 60_000 - 10 * 60_000
+    set_label(path, "t13d_one", "Chrome", now_ms=now)
+    with closing(connect_database(path)) as conn:
+        record_handshakes(conn, [_shake("t13d_one", minute)])
+        conn.commit()
+        # The table as the collector left it before it added the counts.
+        conn.execute("ALTER TABLE tls_fingerprint_minutes DROP COLUMN connections")
+        conn.commit()
+
+    device = device_screen(path, PHONE, length="1 day", now_ms=now)["device"]
+    assert (device["app_minutes"], device["app_connections"]) == ({"Chrome": 1}, {})
 
 
 def test_a_database_from_before_the_device_sites_has_no_services(lab, tmp_path):

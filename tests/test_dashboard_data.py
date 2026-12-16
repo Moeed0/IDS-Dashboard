@@ -19,6 +19,7 @@ from ids.dashboard_data import (
     filter_values,
     live,
     overview,
+    parse_address,
     parse_network,
     parse_rule,
     rule_pairs,
@@ -394,6 +395,41 @@ def test_alert_list_filters_by_severity_protocol_class_service_rule_addresses_an
     assert rules(engine="suricata", severities=(3,)) == ["2001119"]
 
 
+def test_the_address_filter_takes_its_alerts_from_it_and_to_it(tmp_path):
+    db_path = _alert_list_database(tmp_path)
+
+    def rules(address):
+        chosen = AlertFilter(address=parse_address(address))
+        return [row["rule"] for row in alerts(db_path, filters=chosen)["rows"]]
+
+    # From it (Snort's) and to it (Suricata's), the newest first.
+    assert rules("192.168.50.122") == ["116:444", "2001119"]
+    assert rules("192.168.50.1") == ["2001119"]
+    # An IPv6 address stored written out in full.
+    assert rules("fe80::2d37:6cf4:f5c8:64f7") == ["2030387"]
+    assert rules("192.168.50.7") == []
+    ipv6 = selection_export(
+        db_path, AlertFilter(engine="suricata", address="fe80::2d37:6cf4:f5c8:64f7"), rule_intelligence=None,
+    )
+    assert ipv6["filename"].endswith("_fe80--2d37-6cf4-f5c8-64f7.json")
+
+    # Its file (the Devices page's): its alerts up to where both engines'
+    # are stored (12:00:02), named with its address.
+    device_db = tmp_path / "device.db"
+    _database(device_db, [
+        _alert("snort", _ms(2026, 11, 3, 12, 0, 1), *IPV4_OPTION, src_addr="192.168.50.165"),
+        _alert("suricata", _ms(2026, 11, 3, 12, 0, 1, 500_000), *PADDING, dst_addr="192.168.50.165"),
+        _alert("suricata", _ms(2026, 11, 3, 12, 0, 2), *PADDING, src_addr="192.168.50.7"),
+        _alert("snort", _ms(2026, 11, 3, 12, 0, 3), *IPV4_OPTION, src_addr="192.168.50.165"),
+        _alert("suricata", _ms(2026, 11, 3, 12, 0, 4), *PADDING, dst_addr="192.168.50.7"),
+    ])
+    built = selection_export(
+        device_db, AlertFilter(address="192.168.50.165", since_ms=_ms(2026, 11, 3, 12)), rule_intelligence=None,
+    )
+    assert built["filename"] == "snort_suricata_combined_20261103_1200_2seconds_192.168.50.165.json"
+    assert built["alerts"] == {"snort": 1, "suricata": 1}
+
+
 def test_alerts_and_packets_carry_no_label_even_with_a_lab_attacker(tmp_path, monkeypatch):
     import ids.dashboard_data as dashboard_data
 
@@ -437,6 +473,11 @@ def test_the_rule_and_address_filters_say_what_they_take():
     assert parse_network("fe80::1") == "fe80::1/128"
     with pytest.raises(ValueError, match="^source must be an address or a network"):
         parse_network("router", "source")
+    assert parse_address(" ") == ""
+    assert parse_address(" 192.168.50.165 ") == "192.168.50.165"
+    assert parse_address("fe80:0000:0000:0000:0000:0000:0000:0001") == "fe80::1"
+    with pytest.raises(ValueError, match="^address must be one address"):
+        parse_address("192.168.50.0/24")
 
 
 def test_the_filters_offer_the_stored_protocols_classes_and_services(tmp_path):
@@ -481,6 +522,9 @@ def test_a_selection_of_both_engines_stops_at_the_latest_complete_time(tmp_path)
         {"snort": 3}, _ms(2026, 11, 3, 12, 0, 3), None,
     )
     assert selection(db_path, AlertFilter(severities=(1,)))["total"] == 0
+    # An earlier end (the Devices page's last update) is where it stops.
+    earlier = selection(db_path, AlertFilter(until_ms=_ms(2026, 11, 3, 12, 0, 1, 500_000)))
+    assert (earlier["total"], earlier["complete_end_ms"]) == (2, _ms(2026, 11, 3, 12, 0, 1, 500_000))
 
 
 def test_the_download_holds_the_chosen_alerts_and_their_span(tmp_path):

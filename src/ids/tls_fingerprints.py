@@ -11,8 +11,10 @@ handshake's here (``handshake``, ``record_handshakes``):
   was first and last seen, how many connections used it, and the sites
   (SNI), server fingerprints (JA3S), JA3s and ALPNs seen with it;
 - ``tls_fingerprint_minutes``: each minute a device opened a connection
-  with a fingerprint, over the last 8 days, so the Devices page shows how
-  long each app was in use in its window (recorded since 14 Dec 2026);
+  with a fingerprint, and how many it opened then, over the last 8 days, so
+  the Devices page shows how long each app was in use in its window
+  (recorded since 14 Dec 2026) and how many connections it opened there
+  (counted since 16 Dec 2026: the minutes before have none);
 - ``tls_fingerprint_labels``: the app a person has said a fingerprint is
   (``set_label``), which the dashboard and the combined JSON show with it;
 - ``tls_servers``: the sites (SNI) each server address was reached as, so
@@ -146,14 +148,15 @@ TABLES = (
         time_ms INTEGER NOT NULL
     )
     """,
-    # Each minute a device opened a connection with a fingerprint: how long
-    # its app was in use (the Devices page). By the minute first, so the
-    # oldest go with a short range delete.
+    # Each minute a device opened a connection with a fingerprint, and how
+    # many it opened: how long its app was in use, and how much (the Devices
+    # page). By the minute first, so the oldest go with a short range delete.
     """
     CREATE TABLE IF NOT EXISTS tls_fingerprint_minutes (
         minute INTEGER NOT NULL,
         device TEXT NOT NULL,
         fingerprint TEXT NOT NULL,
+        connections INTEGER,
         PRIMARY KEY (minute, device, fingerprint)
     ) WITHOUT ROWID
     """,
@@ -166,6 +169,12 @@ QUIC_WAIT_MS = 2 * 60 * 1000
 def create_tables(conn: sqlite3.Connection) -> None:
     for statement in TABLES:
         conn.execute(statement)
+    # Each minute's connections, counted since 16 Dec 2026: the minutes
+    # recorded before have none (NULL), and a connection more in one of them
+    # leaves it so, as its count is not known.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tls_fingerprint_minutes)")}
+    if "connections" not in columns:
+        conn.execute("ALTER TABLE tls_fingerprint_minutes ADD COLUMN connections INTEGER")
 
 
 def _text(value: Any) -> str | None:
@@ -306,7 +315,11 @@ def record_handshakes(
             ),
         )
         conn.execute(
-            "INSERT OR IGNORE INTO tls_fingerprint_minutes (minute, device, fingerprint) VALUES (?, ?, ?)",
+            """
+            INSERT INTO tls_fingerprint_minutes (minute, device, fingerprint, connections)
+            VALUES (?, ?, ?, 1)
+            ON CONFLICT (minute, device, fingerprint) DO UPDATE SET connections = connections + 1
+            """,
             (shake["time_ms"] // MINUTE_MS, *key),
         )
         newest_shake = max(newest_shake or 0, shake["time_ms"])

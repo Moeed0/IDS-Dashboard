@@ -904,7 +904,7 @@ input.set {
   margin-left: -9px;
 }
 
-.toolbar .outcome {
+.toolbar-end .outcome {
   max-width: 24em;
   overflow: hidden;
   text-overflow: ellipsis;

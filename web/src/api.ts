@@ -303,7 +303,8 @@ export interface SelectionInfo {
   /** The first and last alert's time; null without alerts. */
   first_ms: number | null;
   last_ms: number | null;
-  /** With both engines, the latest complete time it stops at; null with one. */
+  /** With both engines, where it stops: the latest complete time, or the
+   * end chosen (until_ms) when that is earlier; null with one. */
   complete_end_ms: number | null;
   /** The most one file holds. */
   max_alerts: number;
@@ -714,6 +715,10 @@ export interface DeviceData {
   /** For each program its TLS fingerprints name, the minutes in the window
    * it opened a connection in (kept since 14 Dec 2026). */
   app_minutes?: Record<string, number>;
+  /** For each program its TLS fingerprints name, the connections it opened
+   * in the window, when known (counted since 16 Dec 2026): a program used
+   * before then in the window is left out. */
+  app_connections?: Record<string, number>;
   /** The services whose sites (SNI) it reached in the window, each once,
    * with when it last reached one of them, the newest first. */
   services: DeviceService[];

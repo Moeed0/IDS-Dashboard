@@ -2,19 +2,22 @@
 // see its alerts (from it, to it, the last), its activity (alerts over
 // time, beside its tiles and as short as them), side by side who it talked
 // to most, its apps (as Snort's OpenAppID and its TLS fingerprints name
-// them, each tagged with which and with how long it was in use) and the
+// them, each tagged with which, with its alerts or connections in the time
+// and how long it was in use) and the
 // services its TLS connections went to in the time, each with when it last
 // reached one, then its alerts (each rule, how
 // many from it and to it, each a way into the Alert Explorer, and its
 // newest) and the TLS
-// fingerprints it used (ids/devices.py). A ring in the corner fills until
-// the next update.
+// fingerprints it used (ids/devices.py). Its alerts in the time download,
+// or go to the LLM PC, as the Alert Explorer's do. A ring in the corner
+// fills until the next update.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EngineIcon } from "./AlertExplorer";
 import type { SearchRequest } from "./AlertExplorer";
+import { CombinedExport } from "./CombinedExport";
 import { Who, WhoTag, whoText } from "./DeviceName";
 import { LineChart } from "./LineChart";
-import { NAMES, byEngine, count, useApi, useNow, useRemembered, type DeviceData, type DevicePage, type DeviceService, type Options } from "./api";
+import { NAMES, byEngine, count, useApi, useNow, useRemembered, type DeviceData, type DevicePage, type DeviceService, type Options, type Params } from "./api";
 import { Tile } from "./Overview";
 import { FingerprintTable } from "./TlsFingerprints";
 import { clock, hourLabel, minuteLabel } from "./time";
@@ -65,13 +68,23 @@ export function rangeFor(windowMs: number, ranges: Options["time_ranges"]): stri
   return holding[0]?.label ?? "";
 }
 
+/** The filters (/export/selection) of the page's file: its device's
+ * alerts, from it and to it, over its time as it last updated; null
+ * without a device. */
+export function deviceExport(page: DevicePage): Params | null {
+  if (!page.device) return null;
+  return { address: page.device.address, since_ms: page.start_ms, until_ms: page.end_ms };
+}
+
 /** An app on the device, with where its name came from: Snort's App ID on
  * its alerts, or the program its TLS fingerprints name. */
 export interface DeviceApp {
   name: string;
   by: "Snort" | "TLS";
-  /** Its alerts (Snort), or its fingerprints' connections (TLS). */
-  count: number;
+  /** Its alerts (Snort), or the connections its fingerprints opened (TLS),
+   * in the window; null when not known (TLS used in the window before
+   * 16 Dec 2026, when the collector began counting them by the minute). */
+  count: number | null;
   /** Its newest alert (Snort), or when one of its fingerprints was last used (TLS). */
   last_ms: number;
   /** The minutes in the window it had an alert in (Snort) or opened a
@@ -85,8 +98,8 @@ function newestFirst<T extends { name: string; last_ms: number }>(items: T[]): T
 }
 
 /** The programs its TLS fingerprints name, each once, with the connections
- * of its fingerprints (counted since recording started) and when one of
- * them was last used, the newest first. */
+ * its fingerprints opened in the window (as the API counted them; null when
+ * not known) and when one of them was last used, the newest first. */
 export function fingerprintPrograms(device: DeviceData): DeviceApp[] {
   const programs = new Map<string, DeviceApp>();
   for (const row of device.fingerprints) {
@@ -95,11 +108,10 @@ export function fingerprintPrograms(device: DeviceData): DeviceApp[] {
       const app = programs.get(program) ?? {
         name: program,
         by: "TLS",
-        count: 0,
+        count: device.app_connections?.[program] ?? null,
         last_ms: 0,
         minutes: device.app_minutes?.[program] ?? null,
       };
-      app.count += row.connections;
       app.last_ms = Math.max(app.last_ms, row.last_seen_ms);
       programs.set(program, app);
     }
@@ -365,13 +377,16 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
                   <span className={`source-tag ${app.by.toLowerCase()}`} title={SOURCE_WORDS[app.by]}>
                     {app.by}
                   </span>{" "}
-                  <span className="muted">
-                    {count(app.count)} {unit}
-                    {app.count === 1 ? "" : "s"}
-                  </span>
+                  {/* Not known for an app used in this time before its connections were counted. */}
+                  {app.count !== null && (
+                    <span className="muted">
+                      {count(app.count)} {unit}
+                      {app.count === 1 ? "" : "s"}
+                    </span>
+                  )}
                   {app.minutes !== null && app.minutes > 0 && (
                     <>
-                      <span className="muted"> · </span>
+                      {app.count !== null && <span className="muted"> · </span>}
                       <span className="in-use" title={`In use ${duration(app.minutes)}: ${IN_USE_WORDS[app.by]}`}>
                         {duration(app.minutes)}
                       </span>
@@ -437,6 +452,7 @@ export function Devices({
   const sum = (key: "alerts" | "from" | "to") => totals.reduce((total, [, value]) => total + value[key], 0);
   const both = totals.length > 1;
   const connections = device?.fingerprints.reduce((total, row) => total + row.connections, 0) ?? 0;
+  const exported = data ? deviceExport(data) : null;
 
   return (
     <section className="devices">
@@ -462,7 +478,19 @@ export function Devices({
             ))}
           </select>
         </label>
-        <NextUpdate receivedMs={receivedMs} now={now} />
+        <div className="toolbar-end">
+          {data && exported && (
+            <CombinedExport
+              options={options}
+              params={exported}
+              topic={`${exported.address} ${data.length}`}
+              none="No alerts from it or to it in this time"
+              narrow="choose a shorter time"
+              onUnauthorized={onUnauthorized}
+            />
+          )}
+          <NextUpdate receivedMs={receivedMs} now={now} />
+        </div>
       </div>
       {error && <p className="error">{error}</p>}
       {!data && !error && <p className="muted">Loading…</p>}

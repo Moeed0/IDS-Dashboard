@@ -1,5 +1,6 @@
-// The alerts the Alert Explorer's filters choose, as one combined JSON file
-// (see docs/combined-json-format.md): buttons to look at it in a pop-up
+// The alerts the Alert Explorer's filters choose (or the Devices page's
+// device's, from it and to it), as one combined JSON file (see
+// docs/combined-json-format.md): buttons to look at it in a pop-up
 // first, download it or send it to the LLM PC, whose hover text says what
 // the file would hold. Only the
 // outcome of a click is written out, a success for a few seconds.
@@ -36,17 +37,27 @@ export function CombinedExport({
   options,
   params,
   onUnauthorized,
+  topic,
+  none = "No alerts match the filters",
+  narrow = "show only the newest few, or narrow the filters",
 }: {
   options: Options;
   params: Params;
   onUnauthorized: () => void;
+  /** What the file is of, when that is less than all of ``params`` (the
+   * Devices page's times move on with each update): only another clears
+   * the last outcome. */
+  topic?: string;
+  /** The hover text when no alert is chosen, and how to choose fewer. */
+  none?: string;
+  narrow?: string;
 }) {
   const { data: info, error } = useApi<SelectionInfo>("/export/selection", params, onUnauthorized, INFO_REFRESH_MS);
   const [busy, setBusy] = useState<"view" | "download" | "send" | null>(null);
   const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
   const [viewed, setViewed] = useState<{ filename: string; text: string; holds: string } | null>(null);
   // Other filters choose other alerts: the last result was about those.
-  const chosen = JSON.stringify(params);
+  const chosen = topic ?? JSON.stringify(params);
   useEffect(() => setResult(null), [chosen]);
   // A done download or send says so for a few seconds; a failure stays.
   useEffect(() => {
@@ -87,9 +98,9 @@ export function CombinedExport({
     (info === null
       ? ""
       : info.total === 0
-        ? "No alerts match the filters"
+        ? none
         : tooMany
-          ? `One file holds at most ${count(info.max_alerts)} alerts: show only the newest few, or narrow the filters`
+          ? `One file holds at most ${count(info.max_alerts)} alerts: ${narrow}`
           : "");
   const downloadHint = why || (info ? `Download ${holding(options, info)}, as combined JSON` : "");
   const viewHint = why || (info ? `Show ${holding(options, info)} in a pop-up, to see the file before downloading it` : "");

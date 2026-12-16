@@ -125,10 +125,13 @@ network interface (afpacket)
   rows tall and scrolling inside (so its alerts start on the first
   screen), the addresses it talked to most, its apps (Snort's OpenAppID names and the
   programs its TLS fingerprints name in one list, each tagged Snort or
-  TLS, each with how long it was in use in that time and when it was last
+  TLS, each with its alerts (Snort) or connections (TLS) in that time, how
+  long it was in use then and when it was last
   seen: the minutes it had an alert in (Snort) or opened a connection in
   (TLS; the collector keeps each fingerprint's minutes for this,
-  `tls_fingerprint_minutes`, 8 days of them, since 14 Dec 2026)) and the
+  `tls_fingerprint_minutes`, 8 days of them, since 14 Dec 2026, with
+  each minute's connections since 16 Dec 2026: a TLS app used in that
+  time before then shows no count)) and the
   services its TLS
   connections reached in that time, each with when it last reached one of
   its sites (the collector keeps each device's sites for this,
@@ -138,7 +141,10 @@ network interface (afpacket)
   it and how many to it and when the newest was, each count opening the
   Alert Explorer on those alerts (Rule, Source or Destination and Time
   set); and the TLS
-  fingerprints it used in that time. It updates every 30 seconds; a ring
+  fingerprints it used in that time. Its alerts in that time, from it and
+  to it, can be viewed, downloaded as combined JSON or sent to the LLM
+  PC, as in the Alert Explorer (the buttons at the top right; the file's
+  name ends with its address). It updates every 30 seconds; a ring
   in the corner fills until the next update (`src/ids/devices.py`,
   `GET /device`).
 - **Who each address is:** beside every address (the Alert Explorer, an
