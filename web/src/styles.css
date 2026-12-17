@@ -1697,8 +1697,8 @@ tr.ruled-off td {
   background: var(--surface);
 }
 
-/* Its apps and services, each with when it was last seen on the right, a
-   little smaller than the page's text. */
+/* Its apps and services, each with how long it was in use and when it was
+   last seen on the right, a little smaller than the page's text. */
 .device-list {
   margin: 0;
   padding: 0;
@@ -1720,8 +1720,9 @@ tr.ruled-off td {
 }
 
 /* An app on two lines: its name, cut short with its whole name on hover,
-   and when it was last seen; under them its tags, count and time in use
-   in one row (a long name no longer wraps them over three lines). */
+   and how long it was in use and when it was last seen; under them its
+   tags and count in one row (a long name no longer wraps them over three
+   lines). */
 .device-list li.two-lines {
   display: block;
 }
@@ -1803,7 +1804,15 @@ tr.ruled-off td {
   max-width: 0;
 }
 
-/* How long an app or service was in use, after its count or name. */
+/* How long an app or service was in use, then when it was last seen: on
+   the right of its row in both boxes, the times at the right edge and
+   each time in use just before its time, in the text's colour. */
+.device-list .times {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .device-list .in-use {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

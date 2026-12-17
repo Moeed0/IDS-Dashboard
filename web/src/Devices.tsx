@@ -383,6 +383,39 @@ const IN_USE_WORDS: Record<DeviceApp["by"], string> = {
   TLS: "the minutes in this time it opened a connection in",
 };
 
+/** On the right of an app's or a service's row, the same in both boxes: how
+ * long it was in use (when known and any), then when it was last seen. */
+function Times({
+  minutes,
+  inUse,
+  lastMs,
+  lastTitle,
+  now,
+}: {
+  minutes: number | null | undefined;
+  inUse: string;
+  lastMs: number;
+  lastTitle: string;
+  now: number;
+}) {
+  const used = minutes ?? 0;
+  return (
+    <span className="times">
+      {used > 0 && (
+        <>
+          <span className="in-use" title={`In use ${duration(used)}: ${inUse}`}>
+            {duration(used)}
+          </span>
+          <span className="muted"> · </span>
+        </>
+      )}
+      <span className="when" title={lastTitle}>
+        {clock(lastMs, now)}
+      </span>
+    </span>
+  );
+}
+
 /** Its tags: Snort, or the protocols of the fingerprints that name it. */
 function AppTags({ app }: { app: DeviceApp }) {
   if (app.by === "Snort") {
@@ -408,8 +441,8 @@ function AppTags({ app }: { app: DeviceApp }) {
 }
 
 /** Each app on two lines: its name on one (cut short with its whole name
- * on hover), with when it was last seen; then its tags, its alerts or
- * connections and how long it was in use, in one row. */
+ * on hover), with how long it was in use and when it was last seen on the
+ * right; then its tags and its alerts or connections, in one row. */
 function Apps({ device, now }: { device: DeviceData; now: number }) {
   const apps = deviceApps(device);
   return (
@@ -424,9 +457,13 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
                   <strong className="name" title={app.name}>
                     {app.name}
                   </strong>
-                  <span className="when" title="Last seen">
-                    {clock(app.last_ms, now)}
-                  </span>
+                  <Times
+                    minutes={app.minutes}
+                    inUse={IN_USE_WORDS[app.by]}
+                    lastMs={app.last_ms}
+                    lastTitle="Last seen"
+                    now={now}
+                  />
                 </div>
                 <div className="app-facts">
                   <AppTags app={app} />{" "}
@@ -436,14 +473,6 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
                       {count(app.count)} {unit}
                       {app.count === 1 ? "" : "s"}
                     </span>
-                  )}
-                  {app.minutes !== null && app.minutes > 0 && (
-                    <>
-                      {app.count !== null && <span className="muted"> · </span>}
-                      <span className="in-use" title={`In use ${duration(app.minutes)}: ${IN_USE_WORDS[app.by]}`}>
-                        {duration(app.minutes)}
-                      </span>
-                    </>
                   )}
                 </div>
               </li>
@@ -457,8 +486,8 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
   );
 }
 
-/** Each service in one row: its name and how long it was in use, with when
- * it last reached one of its sites. */
+/** Each service in one row: its name, with how long it was in use and when
+ * it last reached one of its sites on the right, as the apps have them. */
 function Services({ device, now }: { device: DeviceData; now: number }) {
   const services = deviceServices(device);
   return (
@@ -469,22 +498,16 @@ function Services({ device, now }: { device: DeviceData; now: number }) {
             <li key={service.name}>
               <span className="name" title={service.name}>
                 {service.name}
-                {/* Not known before the collector kept each site's minutes. */}
-                {(service.minutes ?? 0) > 0 && (
-                  <>
-                    <span className="muted"> · </span>
-                    <span
-                      className="in-use"
-                      title={`In use ${duration(service.minutes ?? 0)}: the minutes in this time it reached one of its sites`}
-                    >
-                      {duration(service.minutes ?? 0)}
-                    </span>
-                  </>
-                )}
               </span>
-              <span className="when" title="When it last reached one of its sites">
-                {clock(service.last_ms, now)}
-              </span>
+              {/* Its time in use is not known before the collector kept each site's minutes. */}
+              <Times
+                minutes={service.minutes}
+                inUse="the minutes in this time it reached one of its sites"
+                lastMs={service.last_ms}
+                lastTitle="When it last reached one of its sites"
+                now={now}
+              />
+
             </li>
           ))}
         </ul>
