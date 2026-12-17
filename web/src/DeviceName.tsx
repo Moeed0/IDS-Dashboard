@@ -10,11 +10,13 @@ const KIND_WORDS: Record<DeviceName["kind"], string> = {
   owner: "the network that owns this address (not necessarily the app)",
 };
 
-/** The name alone, as a short tag, its source on hover. */
-export function WhoTag({ who }: { who?: DeviceName | null }) {
+/** The name alone, as a short tag, its source on hover; where a long name is
+ * cut short (`cut`), its whole name on hover too. */
+export function WhoTag({ who, cut = false }: { who?: DeviceName | null; cut?: boolean }) {
   if (!who) return null;
+  const source = KIND_WORDS[who.kind];
   return (
-    <span className={`who ${who.kind}`} title={KIND_WORDS[who.kind]}>
+    <span className={`who ${who.kind}`} title={cut ? `${who.name}: ${source}` : source}>
       {who.name}
     </span>
   );

@@ -707,7 +707,7 @@ export interface DeviceData {
   /** The most alerts first (at most 100). */
   rules: DeviceRule[];
   chart: { start_ms: number; step_ms: number; alerts: Partial<Record<Engine, number[]>>; off: OffPeriod[] };
-  /** The other ends of its alerts, the most first (at most 10). */
+  /** The other ends of its alerts, every one, the most first. */
   peers: { address: string; alerts: number; name?: DeviceName }[];
   /** As Snort's OpenAppID named its connections, the most alerts first,
    * each with when its newest alert was and in how many minutes it had one. */
@@ -729,6 +729,9 @@ export interface DeviceData {
 export interface DeviceService {
   name: string;
   last_ms: number;
+  /** The minutes in the window it reached one of its sites in; null when
+   * not known (before the collector kept them, 17 Dec 2026). */
+  minutes?: number | null;
 }
 
 export interface DevicePage {

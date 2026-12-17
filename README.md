@@ -123,18 +123,22 @@ network interface (afpacket)
   beside them, as short as them, its activity (its alerts over the time,
   by engine: enough to see its spikes); side by side, each about five
   rows tall and scrolling inside (so its alerts start on the first
-  screen), the addresses it talked to most, its apps (Snort's OpenAppID names and the
-  programs its TLS fingerprints name in one list, each tagged Snort or
-  TLS, each with its alerts (Snort) or connections (TLS) in that time, how
-  long it was in use then and when it was last
-  seen: the minutes it had an alert in (Snort) or opened a connection in
-  (TLS; the collector keeps each fingerprint's minutes for this,
+  screen), every address it talked to (Addresses, the most alerts
+  first, each on one line: a long name cut short, whole on hover), its apps (Snort's OpenAppID names and the
+  programs its TLS and QUIC fingerprints name in one list, each on two
+  lines: its name (cut short, whole on hover) and when it was last seen,
+  then its tags (Snort, TLS or QUIC), its alerts (Snort) or connections
+  (TLS, QUIC) in that time and how long it was in use then: the minutes
+  it had an alert in (Snort) or opened a connection in
+  (TLS, QUIC; the collector keeps each fingerprint's minutes for this,
   `tls_fingerprint_minutes`, 8 days of them, since 14 Dec 2026, with
-  each minute's connections since 16 Dec 2026: a TLS app used in that
+  each minute's connections since 16 Dec 2026: an app used in that
   time before then shows no count)) and the
   services its TLS
-  connections reached in that time, each with when it last reached one of
-  its sites (the collector keeps each device's sites for this,
+  connections reached in that time, each with how long it was in use then
+  (the minutes it reached one of its sites in; the collector keeps them,
+  `tls_site_minutes`, 8 days of them, since 17 Dec 2026) and when it last
+  reached one of its sites (the collector keeps each device's sites for this,
   `tls_device_sites`, since 8 Dec 2026; a site counts only once its server
   answered, so a device with no internet reaches none, however often it
   tries); below them its alerts by rule, how many from

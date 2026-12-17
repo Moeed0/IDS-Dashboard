@@ -30,7 +30,10 @@ handshake's here (``handshake``, ``record_handshakes``):
   hello (JA3S), or a QUIC record the server sent on the same flow. A QUIC
   hello names its site in the device's first packet, so a device with no
   internet would otherwise seem to reach every site it tried; its hellos
-  wait for their answer in ``tls_quic_waiting`` (``record_handshakes``).
+  wait for their answer in ``tls_quic_waiting`` (``record_handshakes``);
+- ``tls_site_minutes``: each minute a device reached a site, over the last
+  8 days, so the Devices page shows how long each service was in use in its
+  window (recorded since 17 Dec 2026).
 
 Without a person's name, ``fingerprint_list`` names what it can from the
 threat-intel database (data/intel/intel.db, scripts/download_intel_sources.py
@@ -160,6 +163,17 @@ TABLES = (
         PRIMARY KEY (minute, device, fingerprint)
     ) WITHOUT ROWID
     """,
+    # Each minute a device reached a site (its server answered): how long
+    # its service was in use (the Devices page). By the minute first, as
+    # the fingerprints' minutes.
+    """
+    CREATE TABLE IF NOT EXISTS tls_site_minutes (
+        minute INTEGER NOT NULL,
+        device TEXT NOT NULL,
+        site TEXT NOT NULL,
+        PRIMARY KEY (minute, device, site)
+    ) WITHOUT ROWID
+    """,
 )
 # How long a QUIC hello waits for its server's answer before it is dropped
 # (servers answer in well under a second; a retry is a new hello).
@@ -276,7 +290,8 @@ def record_handshakes(
     """Adds the handshakes to ``tls_fingerprints``, ``tls_fingerprint_minutes``
     (the minutes older than ``MINUTES_KEPT`` before the newest go),
     ``tls_servers`` and, once their server answered, ``tls_device_sites``
-    (the caller commits); how many it added. A TLS handshake's site counts
+    and ``tls_site_minutes`` (kept as long) (the caller commits); how many
+    it added. A TLS handshake's site counts
     when its record has the server's hello; a QUIC hello's waits for a
     record its server sent on the same flow (``quic_records``, from
     ``quic_record``)."""
@@ -363,11 +378,15 @@ def record_handshakes(
         conn.execute("DELETE FROM tls_quic_waiting WHERE flow_id = ?", (record["flow_id"],))
     if newest is not None:
         conn.execute("DELETE FROM tls_quic_waiting WHERE time_ms < ?", (newest - QUIC_WAIT_MS,))
+    latest = max(newest_shake or 0, newest or 0)
+    if latest:
+        conn.execute("DELETE FROM tls_site_minutes WHERE minute < ?", (latest // MINUTE_MS - MINUTES_KEPT,))
     return count
 
 
 def _reached(conn: sqlite3.Connection, device: str, site: str, time_ms: int) -> None:
-    """The device reached the site (its server answered) at ``time_ms``."""
+    """The device reached the site (its server answered) at ``time_ms``, in
+    that minute."""
     conn.execute(
         """
         INSERT INTO tls_device_sites (device, site, first_seen, last_seen, connections)
@@ -378,6 +397,10 @@ def _reached(conn: sqlite3.Connection, device: str, site: str, time_ms: int) -> 
             connections = connections + 1
         """,
         (device, site.lower(), time_ms, time_ms),
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO tls_site_minutes (minute, device, site) VALUES (?, ?, ?)",
+        (time_ms // MINUTE_MS, device, site.lower()),
     )
 
 

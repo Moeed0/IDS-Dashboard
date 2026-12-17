@@ -186,6 +186,7 @@ def test_a_site_counts_for_a_device_only_once_its_server_answered(tmp_path):
             for site, first, last in conn.execute("SELECT site, first_seen, last_seen FROM tls_device_sites")
         }
         waiting = conn.execute("SELECT COUNT(*) FROM tls_quic_waiting").fetchone()[0]
+        minutes = conn.execute("SELECT minute, device, site FROM tls_site_minutes ORDER BY site").fetchall()
 
     assert sites == {
         "answered.example": (1_000, 1_000),
@@ -193,6 +194,34 @@ def test_a_site_counts_for_a_device_only_once_its_server_answered(tmp_path):
         "late.example": (3_000, 3_000),
     }
     assert waiting == 0
+    # The minute each was reached in, as the Devices page's services count it.
+    assert minutes == [
+        (0, "192.168.50.120", "answered.example"),
+        (0, "192.168.50.120", "late.example"),
+        (0, "192.168.50.120", "www.youtube.com"),
+    ]
+
+
+def test_each_minute_a_site_was_reached_in_is_kept_eight_days(tmp_path):
+    path = _database(tmp_path)
+    start = 1_765_000_000_000 // MINUTE_MS * MINUTE_MS
+    answered = "15af977ce25de452b96affa2addb1036"
+    minutes = "SELECT minute, site FROM tls_site_minutes ORDER BY minute, site"
+    with closing(connect_database(path)) as conn:
+        # Twice in one minute: the minute once.
+        record_handshakes(conn, [
+            _shake("tls", "a.example", start, ja3s=answered),
+            _shake("tls", "a.example", start + 30_000, ja3s=answered),
+            _shake("tls", "b.example", start + 61_000, ja3s=answered),
+        ])
+        conn.commit()
+        first = start // MINUTE_MS
+        assert conn.execute(minutes).fetchall() == [(first, "a.example"), (first + 1, "b.example")]
+        # A site reached more than MINUTES_KEPT later: the minutes before then go.
+        later = start + (MINUTES_KEPT + 1) * MINUTE_MS
+        record_handshakes(conn, [_shake("tls", "a.example", later, ja3s=answered)])
+        conn.commit()
+        assert conn.execute(minutes).fetchall() == [(first + 1, "b.example"), (later // MINUTE_MS, "a.example")]
 
 
 def test_each_minute_a_fingerprint_was_used_in_is_kept_eight_days(tmp_path):

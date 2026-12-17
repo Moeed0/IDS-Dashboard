@@ -224,14 +224,39 @@ def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
         ])
         conn.commit()
 
-    device = device_screen(path, PHONE, length="1 hour", now_ms=now, intel_db=_intel_db(tmp_path))["device"]
+    intel = _intel_db(tmp_path)
+    device = device_screen(path, PHONE, length="1 hour", now_ms=now, intel_db=intel)["device"]
 
-    # The newest first, the same time by name.
+    # The newest first, the same time by name; each with the minutes in the
+    # window it reached one of its sites in (YouTube's two, not Google's
+    # before the window).
     assert device["services"] == [
-        {"name": "YouTube", "last_ms": now - 3 * 60_000},
-        {"name": "Google", "last_ms": now - 9 * 60_000},
-        {"name": "Instagram", "last_ms": now - 9 * 60_000},
+        {"name": "YouTube", "last_ms": now - 3 * 60_000, "minutes": 2},
+        {"name": "Google", "last_ms": now - 9 * 60_000, "minutes": 1},
+        {"name": "Instagram", "last_ms": now - 9 * 60_000, "minutes": 1},
     ]
+    # Before the collector kept each site's minutes: not known.
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("DROP TABLE tls_site_minutes")
+    device = device_screen(path, PHONE, length="1 hour", now_ms=now, intel_db=intel)["device"]
+    assert [service["minutes"] for service in device["services"]] == [None, None, None]
+
+
+def test_a_device_page_lists_every_address_it_talked_to_the_most_alerts_first(lab):
+    path, now = lab
+    _store(path, [
+        _alert("suricata", now - 60_000, 2009208, PHONE, f"203.0.113.{number}")
+        for number in range(1, 13)
+        for _ in range(number)
+    ])
+
+    peers = device_screen(path, PHONE, length="1 day", now_ms=now)["device"]["peers"]
+
+    # Every one, no longer only the ten with the most.
+    assert {f"203.0.113.{number}" for number in range(1, 13)} <= {peer["address"] for peer in peers}
+    assert len(peers) == 16
+    assert [peer["address"] for peer in peers[:3]] == ["203.0.113.12", "203.0.113.11", "203.0.113.10"]
+    assert [peer["alerts"] for peer in peers] == sorted((peer["alerts"] for peer in peers), reverse=True)
 
 
 def _shake(fingerprint, time_ms):

@@ -1654,9 +1654,34 @@ tr.ruled-off td {
   padding-right: 12px;
 }
 
-/* Who it talked to: a long name goes under its address in a narrow box. */
+/* Who it talked to, as small as its apps and services: each on one line, a
+   long name cut short with its whole name on hover. The address column
+   takes the room the counts leave (max-width 0 keeps a long name from
+   widening the table). */
+.device-peers {
+  font-size: 13px;
+}
+
 .device-peers td:first-child {
-  white-space: normal;
+  width: 100%;
+  max-width: 0;
+}
+
+.device-peers .peer {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.device-peers .address {
+  flex: none;
+}
+
+.device-peers .who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Its alerts below them: scrolling inside, the headings kept in view. */
@@ -1672,11 +1697,13 @@ tr.ruled-off td {
   background: var(--surface);
 }
 
-/* Its apps and services, each with when it was last seen on the right. */
+/* Its apps and services, each with when it was last seen on the right, a
+   little smaller than the page's text. */
 .device-list {
   margin: 0;
   padding: 0;
   list-style: none;
+  font-size: 13px;
 }
 
 .device-list li {
@@ -1692,6 +1719,34 @@ tr.ruled-off td {
   border-bottom: 0;
 }
 
+/* An app on two lines: its name, cut short with its whole name on hover,
+   and when it was last seen; under them its tags, count and time in use
+   in one row (a long name no longer wraps them over three lines). */
+.device-list li.two-lines {
+  display: block;
+}
+
+.device-list .line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.device-list .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-list .app-facts {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .device-list .when {
   flex: none;
   font-size: 12px;
@@ -1700,8 +1755,8 @@ tr.ruled-off td {
   font-variant-numeric: tabular-nums;
 }
 
-/* Where an app's name came from: Snort's App ID, or its TLS fingerprint
-   (Suricata's), framed in the engine's colour. */
+/* Where an app's name came from: Snort's App ID, or its TLS or QUIC
+   fingerprint (Suricata's), framed in the engine's colour. */
 .source-tag {
   padding: 0 5px;
   font-size: 11px;
@@ -1714,7 +1769,8 @@ tr.ruled-off td {
   border-color: var(--snort);
 }
 
-.source-tag.tls {
+.source-tag.tls,
+.source-tag.quic {
   border-color: var(--suricata);
 }
 
@@ -1747,7 +1803,7 @@ tr.ruled-off td {
   max-width: 0;
 }
 
-/* How long an app was in use, after its count. */
+/* How long an app or service was in use, after its count or name. */
 .device-list .in-use {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

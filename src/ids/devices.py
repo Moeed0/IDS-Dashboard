@@ -1,13 +1,13 @@
 """One lab device on one page (GET /device): the devices to choose from,
 and for the one chosen, over the window, its alerts (each rule, how many
 were from it and to it), its activity (alerts per step, by engine, and
-the addresses it talked to most), its apps (as Snort's OpenAppID named its
-connections, and the programs its TLS fingerprints name, each with its
-alerts or connections and the minutes it was in use: with an alert, or
-with a connection opened), the
+every address it talked to, the most alerts first), its apps (as Snort's
+OpenAppID named its connections, and the programs its TLS fingerprints
+name, each with its alerts or connections and the minutes it was in use:
+with an alert, or with a connection opened), the
 services it reached (by the sites its TLS connections
-named, each with when it last reached one) and the TLS fingerprints it used
-(ids/tls_fingerprints.py).
+named, each with when it last reached one and the minutes it reached one
+in) and the TLS fingerprints it used (ids/tls_fingerprints.py).
 
 A device is a lab IPv4 address: one that stays in the network (private or
 link-local), never a multicast or broadcast one. IPv6 addresses are left
@@ -38,10 +38,10 @@ CHART_STEPS_MS = tuple(
     for seconds in (10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600)
 )
 CHART_POINTS = 60
-# How many rules, apps and addresses talked to are listed.
+# How many rules and apps are listed (every address it talked to is: 630
+# for the phone's week, 16 Dec 2026).
 RULES_SHOWN = 100
 APPS_SHOWN = 30
-PEERS_SHOWN = 10
 # Up to this many alerts in the window, the device list reads them by
 # time; past it, it counts each address from its own index, which holds
 # every stored alert in about 12 MB (a day of alerts read by time took
@@ -293,7 +293,6 @@ def _device(
         {mine}
         GROUP BY peer
         ORDER BY alerts DESC, peer
-        LIMIT {PEERS_SHOWN}
         """,
         values,
     ).fetchall()
@@ -348,9 +347,11 @@ def _services(
     conn: sqlite3.Connection, stored: str, values: dict[str, Any], intel: Intel
 ) -> list[dict[str, Any]]:
     """The services whose sites (SNI) it last reached in the window, each
-    once, with when it last reached one of them, the newest first (by name
-    at the same time); sites of no known service left out. None in a
-    database from before the collector kept each device's sites."""
+    once, with when it last reached one of them and in how many minutes of
+    the window it reached one (None in a database from before the collector
+    kept them, 17 Dec 2026), the newest first (by name at the same time);
+    sites of no known service left out. None in a database from before the
+    collector kept each device's sites."""
     if not conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tls_device_sites'"
     ).fetchone():
@@ -365,12 +366,38 @@ def _services(
             values,
         ).fetchall()
     )
+    minutes = _site_minutes(conn, stored, values)
     services = [
-        {"name": group["name"], "last_ms": max(last[site] for site in group["sites"])}
+        {
+            "name": group["name"],
+            "last_ms": max(last[site] for site in group["sites"]),
+            "minutes": None if minutes is None else len(
+                set().union(*(minutes.get(site, set()) for site in group["sites"]))
+            ),
+        }
         for group in intel.grouped(last)
         if group["name"]
     ]
     return sorted(services, key=lambda service: (-service["last_ms"], service["name"]))
+
+
+def _site_minutes(conn: sqlite3.Connection, stored: str, values: dict[str, Any]) -> dict[str, set[int]] | None:
+    """The minutes in the window the device reached each site in; None in a
+    database from before the collector kept them (17 Dec 2026)."""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tls_site_minutes'"
+    ).fetchone():
+        return None
+    found: dict[str, set[int]] = {}
+    for site, minute in conn.execute(
+        f"""
+        SELECT site, minute FROM tls_site_minutes
+        WHERE minute >= :first_minute AND minute <= :last_minute AND device IN {stored}
+        """,
+        {**values, "first_minute": values["since"] // MINUTE_MS, "last_minute": values["until"] // MINUTE_MS},
+    ):
+        found.setdefault(site, set()).add(minute)
+    return found
 
 
 def _minutes_used(

@@ -91,8 +91,8 @@ describe("the Devices page", () => {
     } as DeviceData;
 
     expect(fingerprintPrograms(device)).toEqual([
-      { name: "Chrome", by: "TLS", count: 37, last_ms: 9_000, minutes: null },
-      { name: "Facebook app", by: "TLS", count: null, last_ms: 5_000, minutes: null },
+      { name: "Chrome", by: "TLS", protocols: ["TLS"], count: 37, last_ms: 9_000, minutes: null },
+      { name: "Facebook app", by: "TLS", protocols: ["TLS"], count: null, last_ms: 5_000, minutes: null },
     ]);
   });
 
@@ -103,22 +103,38 @@ describe("the Devices page", () => {
       app_connections: { Chrome: 80 } as Record<string, number>,
     } as DeviceData;
 
-    expect(fingerprintPrograms(device)).toEqual([{ name: "Chrome", by: "TLS", count: 80, last_ms: 9_000, minutes: 42 }]);
+    expect(fingerprintPrograms(device)).toEqual([{ name: "Chrome", by: "TLS", protocols: ["TLS"], count: 80, last_ms: 9_000, minutes: 42 }]);
+  });
+
+  it("tags each program with the protocols its fingerprints were seen on, TLS first", () => {
+    const device = {
+      fingerprints: [
+        { ...fingerprint(null, "Instagram (QUIC)", [], 98, 4_000), protocols: ["quic"] },
+        { ...fingerprint("Chrome", null, [], 20, 3_000), protocols: ["quic"] },
+        fingerprint("Chrome", null, [], 100, 2_000),
+      ],
+    } as DeviceData;
+
+    expect(fingerprintPrograms(device).map((app) => [app.name, app.protocols])).toEqual([
+      ["Instagram (QUIC)", ["QUIC"]],
+      ["Chrome", ["TLS", "QUIC"]],
+    ]);
   });
 
   it("lists the services it reached in the time, but not one named like its programs", () => {
     const device = {
       fingerprints: [fingerprint(null, "Facebook app", [], 5, 5_000)],
       services: [
-        { name: "Google", last_ms: 9_000 },
+        { name: "Google", last_ms: 9_000, minutes: 12 },
         { name: "Facebook app", last_ms: 6_000 },
-        { name: "Facebook", last_ms: 5_000 },
+        { name: "Facebook", last_ms: 5_000, minutes: null },
       ],
     } as DeviceData;
 
+    // Each with how long it was in use, as the API counted it.
     expect(deviceServices(device)).toEqual([
-      { name: "Google", last_ms: 9_000 },
-      { name: "Facebook", last_ms: 5_000 },
+      { name: "Google", last_ms: 9_000, minutes: 12 },
+      { name: "Facebook", last_ms: 5_000, minutes: null },
     ]);
     // An API from before it gave services: none.
     expect(deviceServices({ fingerprints: [] } as unknown as DeviceData)).toEqual([]);
@@ -135,10 +151,10 @@ describe("the Devices page", () => {
     } as DeviceData;
 
     expect(deviceApps(device)).toEqual([
-      { name: "Facebook", by: "Snort", count: 19, last_ms: 8_000, minutes: null },
-      { name: "Facebook app", by: "TLS", count: 12, last_ms: 8_000, minutes: null },
-      { name: "Chrome", by: "TLS", count: null, last_ms: 5_000, minutes: null },
-      { name: "ICMP", by: "Snort", count: 117, last_ms: 2_000, minutes: 30 },
+      { name: "Facebook", by: "Snort", protocols: [], count: 19, last_ms: 8_000, minutes: null },
+      { name: "Facebook app", by: "TLS", protocols: ["TLS"], count: 12, last_ms: 8_000, minutes: null },
+      { name: "Chrome", by: "TLS", protocols: ["TLS"], count: null, last_ms: 5_000, minutes: null },
+      { name: "ICMP", by: "Snort", protocols: [], count: 117, last_ms: 2_000, minutes: 30 },
     ]);
   });
 });

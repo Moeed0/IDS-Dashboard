@@ -1,11 +1,11 @@
 // One lab device on one page (/device): choose a device and the time, and
 // see its alerts (from it, to it, the last), its activity (alerts over
-// time, beside its tiles and as short as them), side by side who it talked
-// to most, its apps (as Snort's OpenAppID and its TLS fingerprints name
-// them, each tagged with which, with its alerts or connections in the time
-// and how long it was in use) and the
-// services its TLS connections went to in the time, each with when it last
-// reached one, then its alerts (each rule, how
+// time, beside its tiles and as short as them), side by side every address
+// it talked to (the most alerts first), its apps (as Snort's OpenAppID and
+// its TLS or QUIC fingerprints name them, each tagged with which, with its
+// alerts or connections in the time and how long it was in use) and the
+// services its TLS connections went to in the time, each with how long it
+// was in use and when it last reached one, then its alerts (each rule, how
 // many from it and to it, each a way into the Alert Explorer, and its
 // newest) and the TLS
 // fingerprints it used (ids/devices.py). Its alerts in the time download,
@@ -81,6 +81,9 @@ export function deviceExport(page: DevicePage): Params | null {
 export interface DeviceApp {
   name: string;
   by: "Snort" | "TLS";
+  /** The protocols its fingerprints were seen on, its tags: TLS, QUIC or
+   * both (TLS first); none for Snort's. */
+  protocols: string[];
   /** Its alerts (Snort), or the connections its fingerprints opened (TLS),
    * in the window; null when not known (TLS used in the window before
    * 16 Dec 2026, when the collector began counting them by the minute). */
@@ -108,15 +111,26 @@ export function fingerprintPrograms(device: DeviceData): DeviceApp[] {
       const app = programs.get(program) ?? {
         name: program,
         by: "TLS",
+        protocols: [],
         count: device.app_connections?.[program] ?? null,
         last_ms: 0,
         minutes: device.app_minutes?.[program] ?? null,
       };
       app.last_ms = Math.max(app.last_ms, row.last_seen_ms);
+      for (const protocol of row.protocols) {
+        if (!app.protocols.includes(protocol.toUpperCase())) app.protocols.push(protocol.toUpperCase());
+      }
       programs.set(program, app);
     }
   }
+  for (const app of programs.values()) app.protocols.sort((a, b) => protocolRank(a) - protocolRank(b) || a.localeCompare(b));
   return newestFirst([...programs.values()]);
+}
+
+/** TLS before QUIC, then any other. */
+function protocolRank(protocol: string): number {
+  const rank = ["TLS", "QUIC"].indexOf(protocol);
+  return rank < 0 ? 2 : rank;
 }
 
 /** Its apps in one list: the names Snort's App ID gave its alerts and the
@@ -124,7 +138,14 @@ export function fingerprintPrograms(device: DeviceData): DeviceApp[] {
 export function deviceApps(device: DeviceData): DeviceApp[] {
   return newestFirst([
     ...device.apps.map(
-      (app): DeviceApp => ({ name: app.name, by: "Snort", count: app.alerts, last_ms: app.last_ms, minutes: app.minutes ?? null }),
+      (app): DeviceApp => ({
+        name: app.name,
+        by: "Snort",
+        protocols: [],
+        count: app.alerts,
+        last_ms: app.last_ms,
+        minutes: app.minutes ?? null,
+      }),
     ),
     ...fingerprintPrograms(device),
   ]);
@@ -235,9 +256,11 @@ function Activity({ device, page }: { device: DeviceData; page: DevicePage }) {
   );
 }
 
+/** Every address it talked to, the most alerts first, each on one line: a
+ * long name cut short, its whole name on hover. */
 function Peers({ device }: { device: DeviceData }) {
   return (
-    <Box title="Talked to most" fixed>
+    <Box title="Addresses" fixed>
       {device.peers.length ? (
         <div className="table-wrap">
           <table className="device-peers">
@@ -251,7 +274,10 @@ function Peers({ device }: { device: DeviceData }) {
               {device.peers.map((peer) => (
                 <tr key={peer.address}>
                   <td>
-                    {peer.address} <WhoTag who={peer.name} />
+                    <div className="peer">
+                      <span className="address">{peer.address}</span>
+                      <WhoTag who={peer.name} cut />
+                    </div>
                   </td>
                   <td className="number">{count(peer.alerts)}</td>
                 </tr>
@@ -352,16 +378,38 @@ function Alerts({
   );
 }
 
-const SOURCE_WORDS: Record<DeviceApp["by"], string> = {
-  Snort: "Named by Snort's App ID on its alerts",
-  TLS: "Named by its TLS fingerprint (Suricata's JA4)",
-};
-
 const IN_USE_WORDS: Record<DeviceApp["by"], string> = {
   Snort: "the minutes in this time it had an alert in",
   TLS: "the minutes in this time it opened a connection in",
 };
 
+/** Its tags: Snort, or the protocols of the fingerprints that name it. */
+function AppTags({ app }: { app: DeviceApp }) {
+  if (app.by === "Snort") {
+    return (
+      <span className="source-tag snort" title="Named by Snort's App ID on its alerts">
+        Snort
+      </span>
+    );
+  }
+  return (
+    <>
+      {(app.protocols.length ? app.protocols : ["TLS"]).map((protocol) => (
+        <span
+          key={protocol}
+          className={`source-tag ${protocol.toLowerCase()}`}
+          title={`Named by its ${protocol} fingerprint (Suricata's JA4)`}
+        >
+          {protocol}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Each app on two lines: its name on one (cut short with its whole name
+ * on hover), with when it was last seen; then its tags, its alerts or
+ * connections and how long it was in use, in one row. */
 function Apps({ device, now }: { device: DeviceData; now: number }) {
   const apps = deviceApps(device);
   return (
@@ -371,12 +419,17 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
           {apps.map((app) => {
             const unit = app.by === "Snort" ? "alert" : "connection";
             return (
-              <li key={`${app.by}:${app.name}`}>
-                <span>
-                  <strong>{app.name}</strong>{" "}
-                  <span className={`source-tag ${app.by.toLowerCase()}`} title={SOURCE_WORDS[app.by]}>
-                    {app.by}
-                  </span>{" "}
+              <li key={`${app.by}:${app.name}`} className="two-lines">
+                <div className="line">
+                  <strong className="name" title={app.name}>
+                    {app.name}
+                  </strong>
+                  <span className="when" title="Last seen">
+                    {clock(app.last_ms, now)}
+                  </span>
+                </div>
+                <div className="app-facts">
+                  <AppTags app={app} />{" "}
                   {/* Not known for an app used in this time before its connections were counted. */}
                   {app.count !== null && (
                     <span className="muted">
@@ -392,10 +445,7 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
                       </span>
                     </>
                   )}
-                </span>
-                <span className="when" title="Last seen">
-                  {clock(app.last_ms, now)}
-                </span>
+                </div>
               </li>
             );
           })}
@@ -407,6 +457,8 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
   );
 }
 
+/** Each service in one row: its name and how long it was in use, with when
+ * it last reached one of its sites. */
 function Services({ device, now }: { device: DeviceData; now: number }) {
   const services = deviceServices(device);
   return (
@@ -415,7 +467,21 @@ function Services({ device, now }: { device: DeviceData; now: number }) {
         <ul className="device-list">
           {services.map((service) => (
             <li key={service.name}>
-              <span>{service.name}</span>
+              <span className="name" title={service.name}>
+                {service.name}
+                {/* Not known before the collector kept each site's minutes. */}
+                {(service.minutes ?? 0) > 0 && (
+                  <>
+                    <span className="muted"> · </span>
+                    <span
+                      className="in-use"
+                      title={`In use ${duration(service.minutes ?? 0)}: the minutes in this time it reached one of its sites`}
+                    >
+                      {duration(service.minutes ?? 0)}
+                    </span>
+                  </>
+                )}
+              </span>
               <span className="when" title="When it last reached one of its sites">
                 {clock(service.last_ms, now)}
               </span>
