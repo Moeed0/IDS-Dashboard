@@ -690,4 +690,9 @@ def test_an_address_no_handshake_went_to_is_named_by_its_owner(tmp_path):
     assert owner_name("GOOGLE - Google LLC") == "Google"
     assert owner_name("AKAMAI-AS - Akamai Technologies, Inc.") == "Akamai Technologies"
     assert owner_name("NTC-AS") == "NTC-AS"
+    # No " - ": a handle that runs into a name repeating it goes too.
+    assert owner_name("ADGUARD AdGuard Software Limited") == "AdGuard Software"
+    assert owner_name("OVH OVH SAS") == "OVH"
+    # One that doesn't repeat it is kept.
+    assert owner_name("PMCL /LDI IP TRANSIT") == "PMCL /LDI IP TRANSIT"
     intel.close()

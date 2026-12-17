@@ -424,9 +424,15 @@ def server_sites(conn: sqlite3.Connection, addresses: Iterable[Any]) -> dict[str
 
 def owner_name(description: str) -> str:
     """An address owner's name, short: "FACEBOOK - Facebook, Inc." gives
-    "Facebook", "ZEN-ECN - Zenlayer Inc" "Zenlayer"; the AS's handle when
+    "Facebook", "ZEN-ECN - Zenlayer Inc" "Zenlayer", and a handle that runs
+    straight into a name repeating it, with no " - ", goes too: "ADGUARD
+    AdGuard Software Limited" gives "AdGuard Software"; the AS's handle when
     it has no other name."""
     handle, _, name = description.partition(" - ")
+    if not name:
+        first, _, rest = description.partition(" ")
+        if first.isupper() and rest.split(" ", 1)[0].strip(",.").lower() == first.strip(",.").lower():
+            name = rest
     name = (name or handle).split(",")[0].strip()
     while True:
         shorter = _OWNER_SUFFIX_RE.sub("", name).strip()

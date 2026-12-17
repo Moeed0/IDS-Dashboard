@@ -403,7 +403,8 @@ version then the address as 32 hex digits, so that text order is address
 order; ranges no one routes (AS 0) are left out. The dashboard names an
 alert's server by it when nothing in the traffic names it (its short name:
 the AS's name without its handle and legal form, "FACEBOOK - Facebook,
-Inc." giving "Facebook").
+Inc." giving "Facebook", and "ADGUARD AdGuard Software Limited", whose
+name repeats its handle with no " - ", "AdGuard Software").
 
 `scripts/download_intel_sources.py` fetches all four (about 12 MB); only
 them, into the existing database:
