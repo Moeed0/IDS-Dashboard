@@ -115,6 +115,10 @@ SEND_TIMEOUT_SECONDS = 60
 FILTER_VALUES_SECONDS = 300
 # How long the Rules page's alert counts are kept before counting again.
 RULE_ALERTS_SECONDS = 60
+# Where a browser says a request comes from (Sec-Fetch-Site) when it is the
+# dashboard's own page, a page at the same address, or typed in. Scripts and
+# apps say nothing.
+OWN_SITE = ("same-origin", "same-site", "none")
 
 
 def post_file(url: str, body: bytes, headers: Mapping[str, str]) -> tuple[int, str]:
@@ -297,6 +301,18 @@ def create_app(
                     {"error": "missing or wrong token"},
                     status_code=401,
                     headers={"WWW-Authenticate": "Bearer"},
+                )
+            # Without a token, a change asked for by a page on another site
+            # is refused: any browser on the network that had such a page
+            # open would send it (turning rules off, say), and CORS only
+            # keeps that page from reading the answer.
+            if token is None and request.method == "POST" and (
+                request.headers.get("sec-fetch-site", "none") not in OWN_SITE
+            ):
+                return JSONResponse(
+                    {"error": "a change from a page on another site is refused while the API "
+                              "has no token (IDS_API_REQUIRE_TOKEN=false)"},
+                    status_code=403,
                 )
             try:
                 return handler(request)

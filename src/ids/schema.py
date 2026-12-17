@@ -187,13 +187,23 @@ def _create_manual_correlation_guards(conn: sqlite3.Connection) -> None:
     )
 
 
+# Indexes the alerts no longer have, dropped from a database that has them:
+# they were on community_id and correlation_group_id, which no stored alert
+# has (the export works out each alert's Community ID itself). The live
+# database's two took 9 MB, and every stored alert was written to them
+# (17 Dec 2026).
+DROPPED_INDEXES = ("idx_alerts_community_id", "idx_alerts_correlation_group_id")
+
+
 def _create_indexes(conn: sqlite3.Connection) -> None:
-    conn.execute(
-        """
-        CREATE INDEX IF NOT EXISTS idx_alerts_community_id
-        ON alerts(community_id)
-        """
-    )
+    present = {
+        name for (name,) in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'alerts'"
+        )
+    }
+    for name in DROPPED_INDEXES:
+        if name in present:
+            conn.execute(f"DROP INDEX {name}")
 
     conn.execute(
         """
@@ -234,18 +244,6 @@ def _create_indexes(conn: sqlite3.Connection) -> None:
         """
         CREATE UNIQUE INDEX IF NOT EXISTS ux_alerts_uid
         ON alerts(uid)
-        """
-    )
-
-    conn.execute(
-        """
-        CREATE INDEX IF NOT EXISTS idx_alerts_correlation_group_id
-        ON alerts(
-            correlation_group_id,
-            community_id,
-            engine,
-            event_ts_utc
-        )
         """
     )
 

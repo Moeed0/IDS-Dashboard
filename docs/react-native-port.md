@@ -96,10 +96,15 @@ Until 5 November 2026 the rule counts and the engines' files were in
   (ufw) is on; `sudo ufw status` shows whether it lets 8501 in. Keep the API
   off the public address of the internet connection.
 - **Browsers.** The API allows any web origin (for Expo web); the token is
-  what protects the data.
+  what protects the data. Without a token (`IDS_API_REQUIRE_TOKEN=false`),
+  a POST that a browser says came from a page on another site
+  (`Sec-Fetch-Site: cross-site`) is refused with 403, so a page open in a
+  browser on the network can't turn rules off. The dashboard's own page and
+  apps, which send no such header, aren't affected; Expo web on another
+  site needs the token for its POSTs.
 - **Errors.** `{"error": "…"}` with 400 (a bad query parameter), 401 (token),
-  404 (no alert stored yet, for the export) or 503 (the database cannot be
-  read).
+  403 (a POST from another site's page without a token), 404 (no alert
+  stored yet, for the export) or 503 (the database cannot be read).
 
 ## Endpoints
 

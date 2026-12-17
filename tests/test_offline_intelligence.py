@@ -21,6 +21,23 @@ from ids.offline_intelligence import (
 )
 from scripts.import_offline_intelligence import import_sources
 
+# The sources an import otherwise reads from this machine: its rule docs,
+# its Snort and Suricata rules, the TLS lists and the address owners. The
+# tests import only the files they make, as on GitHub's runner, which has
+# none of these; reading them took 9 s an import here (17 Dec 2026).
+NOTHING_FROM_THIS_MACHINE = {
+    "rule_docs_path": None,
+    "talos_pages_path": None,
+    "builtin_stubs_path": None,
+    "suricata_rules_paths": None,
+    "classification_path": None,
+    "snort": None,
+    "foxio_mapping_path": None,
+    "sslbl_ja3_path": None,
+    "site_list_path": None,
+    "ip_owners_path": None,
+}
+
 
 def build_fixture_sources(tmp_path: Path) -> dict[str, Path]:
     nvd_dir = tmp_path / "nvd"
@@ -176,6 +193,7 @@ def offline_db(tmp_path: Path) -> Path:
         kev_path=paths["kev"],
         mitre_path=paths["mitre"],
         output_path=target,
+        **NOTHING_FROM_THIS_MACHINE,
     )
 
     assert result["integrity"] == "ok"
@@ -332,6 +350,7 @@ def test_import_streams_compressed_nvd_feed(tmp_path: Path) -> None:
         kev_path=sources["kev"],
         mitre_path=sources["mitre"],
         output_path=database,
+        **NOTHING_FROM_THIS_MACHINE,
     )
 
     assert result["integrity"] == "ok"

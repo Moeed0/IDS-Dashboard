@@ -110,7 +110,7 @@ def _device_list(
     by_index = "+" if in_window > LIST_BY_TIME_UP_TO else ""
     alerts: dict[str, int] = {}
     for column in ("src_addr", "dst_addr"):
-        for address, count in conn.execute(
+        for endpoint, count in conn.execute(
             f"""
             SELECT {column}, COUNT(*) FROM alerts
             WHERE {by_index}event_ts_utc >= :since AND {by_index}{engine_sql}
@@ -118,8 +118,8 @@ def _device_list(
             """,
             values,
         ):
-            if is_device(address):
-                key = _short(address)
+            if is_device(endpoint):
+                key = _short(endpoint)
                 alerts[key] = alerts.get(key, 0) + count
     found = set(alerts) | {_short(address) for address in [*fingerprinted, *given] if is_device(address)}
     who = names_of(found, given)

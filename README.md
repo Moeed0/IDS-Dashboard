@@ -75,10 +75,15 @@ network interface (afpacket)
                      ids_live.db       SQLite, the newest IDS_ALERT_RETENTION alerts;
                           │            older ones zipped in alert-archive/ for 30 days
           src/dashboard_api.py         API and the page, on port 8501
-            ├── web/        the dashboard (Overview, Alert Explorer)
+            ├── web/        the dashboard: Overview, Alert Explorer, Devices,
+            │               TLS Fingerprints and Rules
             └── /export     combined JSON, enriched from the rule index
                             and the offline threat-intel database
 ```
+
+Each page has its own address (`#alerts`, `#devices`, `#fingerprints`,
+`#rules`; the Overview's has none), so a reload, the Back button and a
+bookmark keep it.
 
 - **Overview:**
   - whether each engine and the collector run, how many packets each
@@ -96,7 +101,8 @@ network interface (afpacket)
     rule (Suricata's threshold file, Snort's suppress list) and reloads
     the engine, which keeps capturing meanwhile. With
     `IDS_API_REQUIRE_TOKEN=false`, anyone who can reach the dashboard can
-    tick.
+    tick, but a page on another site that a browser has open can't: the
+    API refuses a change a browser says came from another site.
 - **Rules:** every rule both engines load (about 123,000: Snort's and
   Suricata's rule files, and Snort's 663 built-in rules, such as 116:414),
   a page of 100 or 1,000 at a time, with filters for the engine, category
@@ -209,7 +215,7 @@ network interface (afpacket)
 | `backups/` | The nightly copies of the alert database (see [Backups](#backups)) |
 | `tests/` | The tests |
 | `.github/workflows/` | On GitHub: the tests and the page's build on every push, and a release zip with the page built for each version tag |
-| `docs/` | The API and data ([docs/react-native-port.md](docs/react-native-port.md)), the export format, the modular plan and the lab network: the router, the mirroring switch and adding switches and routers ([docs/lab-network.md](docs/lab-network.md)) |
+| `docs/` | The API and data ([docs/react-native-port.md](docs/react-native-port.md)), the export format, the modular plan and the lab network: the router, the mirroring switch and adding switches and routers ([docs/lab-network.md](docs/lab-network.md)). The two `Real-Time_NIDS_Project_Documentation` PDFs (v3 and v4, July 2026) describe the project's earlier dashboard (Snort 3, Scapy, SQLite and Streamlit); this README describes the dashboard as it is now |
 
 ## Setting up a machine
 

@@ -26,6 +26,9 @@ backups/
 data/intel/
 data/lab/rules/
 
+# The weekly reports, kept on this machine only
+reports/
+
 # Logs, captures, compressed files and backups
 *.log
 *.gz

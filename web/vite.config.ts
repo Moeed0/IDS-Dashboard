@@ -9,7 +9,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: Object.fromEntries(
-      ["/health", "/options", "/overview", "/live", "/alerts", "/rule", "/status", "/archive", "/export", "/intel"]
+      // Each the start of the API's paths ("/rule" for /rules, /rules-off
+      // and /rule-pairs; "/device" for /device and /devices).
+      ["/health", "/options", "/overview", "/live", "/alerts", "/rule", "/status", "/archive", "/export", "/intel",
+        "/device", "/tls-fingerprints"]
         .map((path) => [path, api]),
     ),
   },

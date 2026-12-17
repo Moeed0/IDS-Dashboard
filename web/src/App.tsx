@@ -17,8 +17,43 @@ const PAGES: { key: Page; label: string }[] = [
   { key: "rules", label: "Rules" },
 ];
 
+/** The page the address names (#alerts, #devices, #fingerprints, #rules;
+ * anything else is the Overview), so that a reload, the Back button and a
+ * bookmark keep it. */
+export function pageFromHash(hash: string): Page {
+  const key = hash.replace(/^#/, "");
+  return PAGES.find((item) => item.key === key)?.key ?? "overview";
+}
+
+/** The address of a page: the Overview's has no #. */
+export function pageAddress(page: Page, { pathname, search }: { pathname: string; search: string }): string {
+  return page === "overview" ? `${pathname}${search}` : `#${page}`;
+}
+
+/** The page shown, kept in the address: each change a step in the browser's
+ * history, and Back and Forward show the page of their step. */
+function usePage(): [Page, (page: Page) => void] {
+  const [page, setPage] = useState<Page>(() => pageFromHash(window.location.hash));
+  useEffect(() => {
+    const onMove = () => setPage(pageFromHash(window.location.hash));
+    window.addEventListener("popstate", onMove);
+    window.addEventListener("hashchange", onMove);
+    return () => {
+      window.removeEventListener("popstate", onMove);
+      window.removeEventListener("hashchange", onMove);
+    };
+  }, []);
+  const show = useCallback((next: Page) => {
+    if (next !== pageFromHash(window.location.hash)) {
+      window.history.pushState(null, "", pageAddress(next, window.location));
+    }
+    setPage(next);
+  }, []);
+  return [page, show];
+}
+
 export default function App() {
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = usePage();
   // A rule clicked on the Overview, for the Alert Explorer's search.
   const [searchRequest, setSearchRequest] = useState<SearchRequest | null>(null);
   const showAlerts = useCallback((request: Omit<SearchRequest, "at">) => {

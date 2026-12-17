@@ -63,12 +63,13 @@ def _app(db_path, web_dist=None):
     )
 
 
-def _get(app, path, /, token=TOKEN, method="GET", **query):
-    """One request (GET unless ``method`` says) through the ASGI app:
-    status, headers and body."""
+def _get(app, path, /, token=TOKEN, method="GET", sent_headers=None, **query):
+    """One request (GET unless ``method`` says, with ``sent_headers`` too)
+    through the ASGI app: status, headers and body."""
     headers = [(b"host", b"testserver")]
     if token:
         headers.append((b"authorization", f"Bearer {token}".encode()))
+    headers += [(name.encode(), value.encode()) for name, value in (sent_headers or {}).items()]
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
         "method": method, "scheme": "http", "path": path, "raw_path": path.encode(),
@@ -660,3 +661,33 @@ def test_devices_are_named_from_the_dashboard(db_path, tmp_path):
     assert _get(app, "/devices/name", address="192.168.50.165", name="x")[0] == 405
     assert _get(app, "/devices/name", method="POST", address="192.168.50.165", name="")[0] == 200
     assert json.loads(_get(app, "/devices")[2]) == {"devices": {}}
+
+
+def test_without_a_token_a_change_from_a_page_on_another_site_is_refused(db_path):
+    from ids.schema import ensure_schema
+
+    conn = sqlite3.connect(db_path)
+    ensure_schema(conn)
+    conn.close()
+    app = create_app(db_path=db_path, ids_sources={}, token=None, rule_intelligence=None, web_dist=None)
+    other_site = {"sec-fetch-site": "cross-site"}
+
+    # A page on another site, open in a browser on the network: refused.
+    assert _get(
+        app, "/devices/name", token=None, method="POST", sent_headers=other_site,
+        address="192.168.50.165", name="x",
+    )[0] == 403
+    assert json.loads(_get(app, "/devices", token=None)[2]) == {"devices": {}}
+    # The dashboard's own page, and scripts and apps, which send no
+    # Sec-Fetch-Site, make changes.
+    for headers in ({"sec-fetch-site": "same-origin"}, {}):
+        assert _get(
+            app, "/devices/name", token=None, method="POST", sent_headers=headers,
+            address="192.168.50.165", name="Samsung phone",
+        )[0] == 200
+
+    # With a token, the token decides.
+    assert _get(
+        _app(db_path), "/devices/name", method="POST", sent_headers=other_site,
+        address="192.168.50.165", name="Phone",
+    )[0] == 200

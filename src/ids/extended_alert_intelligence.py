@@ -2171,12 +2171,6 @@ def _build_explanation(
         or "Unknown IDS alert"
     )
 
-    protocol = (
-        alert.get("protocol")
-        or rule.get("protocol")
-        or ""
-    )
-
     # The vendor documentation stays in detection.documentation. Vendor text
     # for many Snort rules is a copy of the NVD CVE description, which says
     # nothing about this alert, so the analysis is built from the alert and

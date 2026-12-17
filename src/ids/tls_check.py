@@ -21,7 +21,6 @@ JA3: https://github.com/salesforce/ja3; JA4: FoxIO's JA4 specification
 from __future__ import annotations
 
 import hashlib
-import json
 import sqlite3
 import struct
 from collections.abc import Iterable, Iterator, Mapping

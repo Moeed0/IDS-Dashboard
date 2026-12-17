@@ -1521,17 +1521,6 @@ def _missing_prefix(output: Mapping[str, Any], path: tuple[str, ...]) -> tuple[s
     return None
 
 
-def _null_on_the_way(output: Mapping[str, Any], path: tuple[str, ...]) -> bool:
-    value: Any = output
-    for key in path:
-        if not isinstance(value, dict) or key not in value:
-            return False
-        value = value[key]
-        if value == _ABSENT:
-            return True
-    return False
-
-
 def _set_path(target: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
     for key in path[:-1]:
         target = target.setdefault(key, {})

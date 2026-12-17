@@ -758,10 +758,12 @@ export interface Fetched<T> {
 
 /**
  * One endpoint's data, fetched again whenever the parameters change and,
- * with refreshMs, every refreshMs and when the page is shown again. The last
- * data stays on screen until the next answer arrives. No request is sent
- * while one waits for its answer, so one that gets none fails (getJson's
- * time limit) instead of being replaced unnoticed.
+ * with refreshMs, every refreshMs while the page is shown and when it is
+ * shown again: a tab in the background or a minimised window asks for
+ * nothing (until 17 Dec 2026 it asked every 5 to 30 s). The last data stays
+ * on screen until the next answer arrives. No request is sent while one
+ * waits for its answer, so one that gets none fails (getJson's time limit)
+ * instead of being replaced unnoticed.
  */
 export function useApi<T>(
   path: string,
@@ -790,12 +792,15 @@ export function useApi<T>(
           waiting = false;
         });
     };
-    // Browsers slow down a hidden page's timers: catch up once it is shown.
+    // Nothing is asked for while the page is hidden: catch up once it is shown.
     const onShow = () => {
       if (document.visibilityState === "visible") load();
     };
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") load();
+    };
     load();
-    const timer = refreshMs ? window.setInterval(load, refreshMs) : undefined;
+    const timer = refreshMs ? window.setInterval(refresh, refreshMs) : undefined;
     if (refreshMs) document.addEventListener("visibilitychange", onShow);
     return () => {
       controller.abort();

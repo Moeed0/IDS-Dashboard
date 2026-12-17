@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from pathlib import Path
 
@@ -117,6 +118,24 @@ def test_builtin_gid_does_not_borrow_a_text_rule_with_the_same_sid(tmp_path):
     # GID 1, or no GID, still finds the text rule.
     assert _fetch_rule(1, 15, db_path, engine="snort")["msg"] == "text rule 15"
     assert _fetch_rule(None, 15, db_path, engine="snort")["msg"] == "text rule 15"
+
+
+def test_the_rule_docs_are_parsed_once_until_the_file_changes(tmp_path):
+    from ids.alert_intelligence import _get_documentation, _rule_docs
+
+    docs = tmp_path / "docs.json"
+    docs.write_text(json.dumps({"15": {"summary": "first", "cves": ["CVE-2020-1"]}}), encoding="utf-8")
+
+    first = _rule_docs(docs)
+    # Kept, not parsed again: an export looks it up for each of its rules.
+    assert _rule_docs(docs) is first
+    # A lookup gets its own copy, so the kept one can't be changed.
+    _get_documentation(15, first)["cves"].append("CVE-2020-2")
+    assert _rule_docs(docs)["15"]["cves"] == ["CVE-2020-1"]
+
+    # Written again (by a rule update): read again.
+    docs.write_text(json.dumps({"15": {"summary": "second, longer"}}), encoding="utf-8")
+    assert _rule_docs(docs)["15"] == {"summary": "second, longer"}
 
 
 @needs_rule_index

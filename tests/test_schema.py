@@ -5,37 +5,35 @@ import sqlite3
 from ids.schema import ensure_schema
 
 
-def test_ensure_schema_creates_correlation_lookup_index():
+def test_ensure_schema_drops_the_indexes_on_columns_no_alert_fills():
     conn = sqlite3.connect(":memory:")
     try:
         ensure_schema(conn)
 
-        indexes = {
-            row[1]
-            for row in conn.execute("PRAGMA index_list('alerts')")
-        }
-        assert "idx_alerts_correlation_group_id" in indexes
+        def indexes():
+            return {row[1] for row in conn.execute("PRAGMA index_list('alerts')")}
 
-        columns = [
-            row[2]
-            for row in conn.execute(
-                "PRAGMA index_info('idx_alerts_correlation_group_id')"
-            )
-        ]
-        assert columns == [
-            "correlation_group_id",
-            "community_id",
-            "engine",
-            "event_ts_utc",
-        ]
+        assert "idx_alerts_rule_key" in indexes()
+        assert not indexes() & {"idx_alerts_community_id", "idx_alerts_correlation_group_id"}
 
-        # Schema initialization should be safe to call repeatedly.
+        # A database from before has them: they go, and the columns stay.
+        conn.execute("CREATE INDEX idx_alerts_community_id ON alerts(community_id)")
+        conn.execute(
+            "CREATE INDEX idx_alerts_correlation_group_id "
+            "ON alerts(correlation_group_id, community_id, engine, event_ts_utc)"
+        )
         ensure_schema(conn)
-        indexes_after_second_call = {
-            row[1]
-            for row in conn.execute("PRAGMA index_list('alerts')")
-        }
-        assert "idx_alerts_correlation_group_id" in indexes_after_second_call
+        assert not indexes() & {"idx_alerts_community_id", "idx_alerts_correlation_group_id"}
+        columns = {row[1] for row in conn.execute("PRAGMA table_info('alerts')")}
+        assert {"community_id", "correlation_group_id"} <= columns
+
+        # Schema initialization should be safe to call repeatedly, and then
+        # drops nothing.
+        statements = []
+        conn.set_trace_callback(statements.append)
+        ensure_schema(conn)
+        assert "idx_alerts_rule_key" in indexes()
+        assert not [statement for statement in statements if statement.startswith("DROP INDEX")]
     finally:
         conn.close()
 
