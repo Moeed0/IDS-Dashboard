@@ -727,11 +727,16 @@ export interface DeviceData {
 }
 
 export interface DeviceService {
+  /** The service's name, or for sites of no known service their domain
+   * ("meezanbank.com"). */
   name: string;
   last_ms: number;
   /** The minutes in the window it reached one of its sites in; null when
    * not known (before the collector kept them, 17 Dec 2026). */
   minutes?: number | null;
+  /** A domain of sites of no known service, those sites in `sites`. */
+  domain?: boolean;
+  sites?: string[];
 }
 
 export interface DevicePage {

@@ -211,7 +211,7 @@ def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
         (now - 9 * 60_000, "www.instagram.com"),
         # Again before the window: its last time is the one shown.
         (now - 3 * HOUR, "www.google.com"),
-        # Of no known service: left out.
+        # Of no known service: listed under its domain.
         (now - 1 * 60_000, "api.unknown.test"),
         # Only before the window: left out.
         (now - 2 * HOUR, "www.whatsapp.net"),
@@ -231,6 +231,8 @@ def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
     # window it reached one of its sites in (YouTube's two, not Google's
     # before the window).
     assert device["services"] == [
+        {"name": "unknown.test", "last_ms": now - 1 * 60_000, "minutes": 1, "domain": True,
+         "sites": ["api.unknown.test"]},
         {"name": "YouTube", "last_ms": now - 3 * 60_000, "minutes": 2},
         {"name": "Google", "last_ms": now - 9 * 60_000, "minutes": 1},
         {"name": "Instagram", "last_ms": now - 9 * 60_000, "minutes": 1},
@@ -239,7 +241,21 @@ def test_a_device_page_has_the_services_it_reached_in_the_window(lab, tmp_path):
     with closing(sqlite3.connect(path)) as conn:
         conn.execute("DROP TABLE tls_site_minutes")
     device = device_screen(path, PHONE, length="1 hour", now_ms=now, intel_db=intel)["device"]
-    assert [service["minutes"] for service in device["services"]] == [None, None, None]
+    assert [service["minutes"] for service in device["services"]] == [None, None, None, None]
+
+
+def test_a_site_of_no_known_service_is_listed_under_its_domain():
+    from ids.devices import site_domain
+
+    assert site_domain("digitalapp.meezanbank.com") == "meezanbank.com"
+    assert site_domain("meezanbank.com") == "meezanbank.com"
+    # Under a country's second level, three labels.
+    assert site_domain("x.daraz.com.pk") == "daraz.com.pk"
+    assert site_domain("news.bbc.co.uk.") == "bbc.co.uk"
+    assert site_domain("i.golootlo.pk") == "golootlo.pk"
+    # An address given as the site is kept whole; a single label too.
+    assert site_domain("1.1.1.1") == "1.1.1.1"
+    assert site_domain("localhost") == "localhost"
 
 
 def test_a_device_page_lists_every_address_it_talked_to_the_most_alerts_first(lab):

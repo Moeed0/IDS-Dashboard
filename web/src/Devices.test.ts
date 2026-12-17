@@ -128,6 +128,8 @@ describe("the Devices page", () => {
         { name: "Google", last_ms: 9_000, minutes: 12 },
         { name: "Facebook app", last_ms: 6_000 },
         { name: "Facebook", last_ms: 5_000, minutes: null },
+        // Sites of no known service, under their domain.
+        { name: "meezanbank.com", last_ms: 4_000, minutes: 1, domain: true, sites: ["digitalapp.meezanbank.com"] },
       ],
     } as DeviceData;
 
@@ -135,6 +137,7 @@ describe("the Devices page", () => {
     expect(deviceServices(device)).toEqual([
       { name: "Google", last_ms: 9_000, minutes: 12 },
       { name: "Facebook", last_ms: 5_000, minutes: null },
+      { name: "meezanbank.com", last_ms: 4_000, minutes: 1, domain: true, sites: ["digitalapp.meezanbank.com"] },
     ]);
     // An API from before it gave services: none.
     expect(deviceServices({ fingerprints: [] } as unknown as DeviceData)).toEqual([]);

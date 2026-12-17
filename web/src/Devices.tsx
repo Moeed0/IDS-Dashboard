@@ -487,7 +487,9 @@ function Apps({ device, now }: { device: DeviceData; now: number }) {
 }
 
 /** Each service in one row: its name, with how long it was in use and when
- * it last reached one of its sites on the right, as the apps have them. */
+ * it last reached one of its sites on the right, as the apps have them; the
+ * sites of no known service under their domain, dimmer, with the sites on
+ * hover. */
 function Services({ device, now }: { device: DeviceData; now: number }) {
   const services = deviceServices(device);
   return (
@@ -495,8 +497,15 @@ function Services({ device, now }: { device: DeviceData; now: number }) {
       {services.length ? (
         <ul className="device-list">
           {services.map((service) => (
-            <li key={service.name}>
-              <span className="name" title={service.name}>
+            <li key={`${service.domain ? "domain" : "service"}:${service.name}`}>
+              <span
+                className={service.domain ? "name domain" : "name"}
+                title={
+                  service.domain
+                    ? `${service.name}, of no known service: ${(service.sites ?? []).join(", ")}`
+                    : service.name
+                }
+              >
                 {service.name}
               </span>
               {/* Its time in use is not known before the collector kept each site's minutes. */}
@@ -507,7 +516,6 @@ function Services({ device, now }: { device: DeviceData; now: number }) {
                 lastTitle="When it last reached one of its sites"
                 now={now}
               />
-
             </li>
           ))}
         </ul>

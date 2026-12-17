@@ -143,7 +143,10 @@ network interface (afpacket)
   reached one of its sites (the collector keeps each device's sites for this,
   `tls_device_sites`, since 8 Dec 2026; a site counts only once its server
   answered, so a device with no internet reaches none, however often it
-  tries); below them its alerts by rule, how many from
+  tries); the sites of no known service are listed there too, dimmer,
+  under their domain ("meezanbank.com": the last two labels, or three
+  under a country's second level such as "daraz.com.pk"), with the
+  sites on hover; below them its alerts by rule, how many from
   it and how many to it and when the newest was, each count opening the
   Alert Explorer on those alerts (Rule, Source or Destination and Time
   set); and the TLS

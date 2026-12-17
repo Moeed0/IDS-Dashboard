@@ -28,7 +28,7 @@ from ids.combined_detections import WINDOW_LENGTHS
 from ids.config import KNOWN_ENGINES
 from ids.device_names import given_names, names_of
 from ids.dashboard_data import address_spellings, rule_name
-from ids.tls_fingerprints import MINUTE_MS, Intel, fingerprint_list
+from ids.tls_fingerprints import MINUTE_MS, Intel, address, fingerprint_list
 from ids.uptime import off_during
 
 # A chart step for each window: the smallest of these that gives at most
@@ -350,8 +350,10 @@ def _services(
     once, with when it last reached one of them and in how many minutes of
     the window it reached one (None in a database from before the collector
     kept them, 17 Dec 2026), the newest first (by name at the same time);
-    sites of no known service left out. None in a database from before the
-    collector kept each device's sites."""
+    the sites of no known service under their domain (``site_domain``), each
+    domain once, as one more with ``domain`` true and its sites in
+    ``sites``. None in a database from before the collector kept each
+    device's sites."""
     if not conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tls_device_sites'"
     ).fetchone():
@@ -367,18 +369,53 @@ def _services(
         ).fetchall()
     )
     minutes = _site_minutes(conn, stored, values)
-    services = [
+
+    def in_use(sites: list[str]) -> int | None:
+        if minutes is None:
+            return None
+        return len(set().union(*(minutes.get(site, set()) for site in sites)))
+
+    services = []
+    domains: dict[str, list[str]] = {}
+    for group in intel.grouped(last):
+        if group["name"]:
+            services.append({
+                "name": group["name"],
+                "last_ms": max(last[site] for site in group["sites"]),
+                "minutes": in_use(group["sites"]),
+            })
+        else:
+            for site in group["sites"]:
+                domains.setdefault(site_domain(site), []).append(site)
+    services += [
         {
-            "name": group["name"],
-            "last_ms": max(last[site] for site in group["sites"]),
-            "minutes": None if minutes is None else len(
-                set().union(*(minutes.get(site, set()) for site in group["sites"]))
-            ),
+            "name": domain,
+            "last_ms": max(last[site] for site in sites),
+            "minutes": in_use(sites),
+            "domain": True,
+            "sites": sorted(sites),
         }
-        for group in intel.grouped(last)
-        if group["name"]
+        for domain, sites in domains.items()
     ]
     return sorted(services, key=lambda service: (-service["last_ms"], service["name"]))
+
+
+# Second-level names a country's domains are registered under
+# ("daraz.com.pk", "bbc.co.uk"), which keep a third label in ``site_domain``.
+_SECOND_LEVELS = frozenset({"ac", "co", "com", "edu", "go", "gob", "gov", "mil", "ne", "net", "nic", "or", "org"})
+
+
+def site_domain(site: str) -> str:
+    """The domain a site (SNI) belongs to, for the sites of no known service:
+    its last two labels, or three under a country's second level
+    ("digitalapp.meezanbank.com" gives "meezanbank.com", "x.daraz.com.pk"
+    "daraz.com.pk"); an address is kept whole."""
+    site = site.lower().rstrip(".")
+    if address(site) is not None:
+        return site
+    labels = site.split(".")
+    keep = 3 if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVELS else 2
+    return ".".join(labels[-keep:])
 
 
 def _site_minutes(conn: sqlite3.Connection, stored: str, values: dict[str, Any]) -> dict[str, set[int]] | None:

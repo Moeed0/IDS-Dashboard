@@ -1741,6 +1741,11 @@ tr.ruled-off td {
   white-space: nowrap;
 }
 
+/* A domain of sites of no known service, dimmer than a named service. */
+.device-list .name.domain {
+  color: var(--muted);
+}
+
 .device-list .app-facts {
   font-size: 12px;
   white-space: nowrap;
