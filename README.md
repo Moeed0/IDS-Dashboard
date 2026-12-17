@@ -483,7 +483,11 @@ malware), never what it sends. With `sudo deploy/apply-suricata-settings.sh`
   recorded gets that connection's site for sure, as "(TLS)". The
   panel gives each name once, with how the connection is encrypted and
   its certificate. Snort has no JA3 or JA4, and no QUIC inspector, so the
-  programs and QUIC stay Suricata's;
+  programs and QUIC stay Suricata's. Since 17 Dec 2026 the same file also
+  has Snort's record of every connection when it ends (protocol, service,
+  how it ended, packets and bytes each way): Snort's own way of seeing
+  normal traffic, which raises no alert. The collector skips those lines,
+  and the dashboard doesn't show them;
 - Suricata's own JA3 and JA4 are checked: the collector reads its pcap
   files (`/var/log/suricata/log.pcap.*`, the packets of every flow it
   alerted on; `IDS_SURICATA_PCAP`) every 5 s, puts each TCP Client Hello

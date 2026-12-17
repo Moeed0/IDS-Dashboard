@@ -37,7 +37,7 @@ sudo install -d /etc/systemd/system/snort-lab.service.d
 sed "s/-i ens38 /-i $IFACE /" "$PROJECT_DIR/deploy/systemd/snort-lab.service.d/daq-afpacket.conf" \
     | sudo tee /etc/systemd/system/snort-lab.service.d/daq-afpacket.conf > /dev/null
 sudo install -d /var/log/snort
-# Snort's logs (alert_json.txt, and the extractor's TLS connections) are
+# Snort's logs (alert_json.txt, and the extractor's TLS and connection records) are
 # readable by this folder's owner, who runs the collector. Snort creates a
 # file readable by root only, but keeps an existing file's permissions, so
 # each is made here first.

@@ -24,6 +24,14 @@ TLS12 = (
     '"subject": "CN=*.youtube.com", "issuer": "CN=Amazon RSA 2048 S18,O=Amazon,C=US", '
     '"cipher": "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "curve": "secp256r1" }'
 )
+# Snort's record of a whole connection, as its extractor writes it to the
+# same file (its conn records, 17 Dec 2026): no TLS connection.
+CONN = (
+    '{ "ts": 1797496293913703, "id.orig_h": "192.168.50.165", "id.resp_h": "94.140.14.14", '
+    '"uid": 4086529799, "pkt_num": 936, "tenant_id": 0, "id.orig_p": 58322, "id.resp_p": 853, '
+    '"duration": 0, "orig_pkts": 3, "resp_pkts": 2, "orig_bytes": 25, "resp_bytes": 1, "proto": "TCP", '
+    '"service": "unknown", "conn_state": "CLT_TCP_TIME_WAIT SRV_TCP_CLOSED", "history": "DFfaA" }'
+)
 
 
 def test_an_extractor_line_is_one_tls_connection():
@@ -45,6 +53,8 @@ def test_an_extractor_line_is_one_tls_connection():
     # No addresses or time: not a connection.
     assert connection({"ts": 1795692821677120, "id.orig_h": "192.168.50.165"}) is None
     assert connection({"id.orig_h": "192.168.50.165", "id.resp_h": "54.116.63.6"}) is None
+    # Snort's record of a whole connection: not a TLS one.
+    assert connection(json.loads(CONN)) is None
 
 
 def test_an_alert_finds_snort_s_record_of_its_connection_either_way_round(tmp_path):
@@ -120,7 +130,7 @@ def test_the_collector_stores_snort_s_tls_log_and_a_snort_alert_is_named_by_it(m
     from ids.dashboard_data import alert_detail, alerts
 
     tls_log = tmp_path / "extractor_tls.json"
-    tls_log.write_text(TLS12 + "\nnot json\n" + TLS13 + "\n")
+    tls_log.write_text(TLS12 + "\nnot json\n" + CONN + "\n" + TLS13 + "\n")
     monkeypatch.setenv("IDS_DB_FILE", str(_database(tmp_path)))
     monkeypatch.setenv("IDS_STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setenv("IDS_SNORT_TLS_FILE", str(tls_log))

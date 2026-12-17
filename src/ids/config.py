@@ -161,7 +161,8 @@ class Settings:
     db_file: Path
     state_file: Path
     snort_alert_file: Path
-    # Snort's extractor log: a JSON line per TLS connection (ids/snort_tls.py).
+    # Snort's extractor log: a JSON line per TLS connection, and one per
+    # connection of any kind, which the collector skips (ids/snort_tls.py).
     snort_tls_file: Path
     suricata_eve_file: Path
     # Suricata's pcap-log files (the packets of the flows it alerted on), whose

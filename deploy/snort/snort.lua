@@ -316,6 +316,11 @@ alert_json =
 -- as it comes and adds to the file when Snort restarts (file_connector
 -- held its lines back 8 KB at a time and emptied the file on starting).
 -- No QUIC: this Snort has no QUIC inspector, so QUIC is Suricata's alone.
+-- Since 17 Dec 2026 it also records every connection when it ends (conn,
+-- with Snort's default fields: protocol, service, how it ended, packets
+-- and bytes each way): Snort's own way of seeing normal traffic, which
+-- raises no alert. The extractor writes to one place, so these lines are
+-- in the same file; the collector skips them (src/ids/snort_tls.py).
 std_connector =
 {
     { connector = 'tls_log', direction = 'transmit', redirect = 'extractor_tls.json', buffer_size = 0 },
@@ -331,6 +336,11 @@ extractor =
             service = 'ssl',
             on_events = 'tls_metadata_event',
             fields = 'ts, id.orig_h, id.orig_p, id.resp_h, id.resp_p, version, server_name, subject, issuer, cipher, curve',
+        },
+        {
+            service = 'conn',
+            on_events = 'eof',
+            fields = default_extractor_common_fields .. default_extractor_conn_fields,
         },
     }
 }

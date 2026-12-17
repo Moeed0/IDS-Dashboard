@@ -351,7 +351,8 @@ def handle_line(
         )
         return
 
-    # Snort's extractor log has no alerts: each line is a TLS connection.
+    # Snort's extractor log has no alerts: its TLS connections are stored,
+    # its records of every connection skipped (ids/snort_tls.py).
     if engine == SNORT_TLS:
         found = snort_connection(event)
         if found is not None:

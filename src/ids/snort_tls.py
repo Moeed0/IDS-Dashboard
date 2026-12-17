@@ -12,6 +12,11 @@ details (a Snort alert, a lone reset, a stream event).
 Snort gives no client fingerprint (JA3 or JA4) and, without a QUIC
 inspector, no QUIC connections: those stay Suricata's
 (ids/tls_fingerprints.py).
+
+Since 17 Dec 2026 the extractor also records every connection when it ends
+(its conn records: protocol, service, how it ended, packets and bytes each
+way), in the same file, as it writes to one place; ``connection`` skips
+those lines, which are no TLS connection's.
 """
 
 from __future__ import annotations
@@ -83,7 +88,10 @@ def _time_ms(value: Any) -> int | None:
 
 def connection(event: Mapping[str, Any]) -> dict[str, Any] | None:
     """One extractor line as stored, or None for a line that isn't a TLS
-    connection's."""
+    connection's (as Snort's record of a whole connection, with its
+    protocol and how it ended)."""
+    if "conn_state" in event or "proto" in event:
+        return None
     client = address(event.get("id.orig_h"))
     server = address(event.get("id.resp_h"))
     time_ms = _time_ms(event.get("ts"))

@@ -1,4 +1,5 @@
-# Rotates Snort's alert log and its extractor's TLS log weekly; installed as /etc/logrotate.d/snort.
+# Rotates Snort's alert log and its extractor's log (TLS and connection
+# records) weekly; installed as /etc/logrotate.d/snort.
 # copytruncate keeps the file Snort writes to, and the collector notices
 # the truncation: it reads what it hadn't yet from the copy
 # (alert_json.txt.1, or the .gz copies after a longer stop), then the new
