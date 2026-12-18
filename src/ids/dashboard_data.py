@@ -1074,6 +1074,7 @@ def combined_export(
     engines: Sequence[str] = ENGINES,
     archive_dir: Path | str | None = None,
     max_alerts: int = EXPORT_MAX_ALERTS,
+    intel_db: Path | str | None = None,
 ) -> dict[str, Any]:
     """The combined JSON of the ``engines`` for one window (see
     docs/combined-json-format.md): its file name and text, and the counts the
@@ -1108,7 +1109,7 @@ def combined_export(
         window_end=end,
         length_label=length_label,
         rule_intelligence=rule_intelligence,
-        fingerprint_labels=fingerprint_labels(db_path),
+        fingerprint_labels=fingerprint_labels(db_path, intel_db, with_doubts=True),
     )
     packets = document.get("packets", [])
     return {
@@ -1265,6 +1266,7 @@ def selection_export(
     | None = offline_rule_intelligence,
     engines: Sequence[str] = ENGINES,
     max_alerts: int = EXPORT_MAX_ALERTS,
+    intel_db: Path | str | None = None,
 ) -> dict[str, Any] | None:
     """The combined JSON (see docs/combined-json-format.md) of the alerts
     ``chosen`` takes, as the Alert Explorer's lists show them (from the
@@ -1296,7 +1298,7 @@ def selection_export(
         length_label=label,
         rule_intelligence=rule_intelligence,
         trim_to_window=False,
-        fingerprint_labels=fingerprint_labels(db_path),
+        fingerprint_labels=fingerprint_labels(db_path, intel_db, with_doubts=True),
     )
     taken = [chosen.engine] if chosen.engine else list(engines)
     slug = (
@@ -1392,7 +1394,7 @@ def alert_detail(
         rule_intelligence=rule_intelligence,
         trim_to_window=False,
         enrichment=True,
-        fingerprint_labels=fingerprint_labels(db_path),
+        fingerprint_labels=fingerprint_labels(db_path, intel_db, with_doubts=True),
     )
     return {
         "alert": _listed(listed[alert_id], packet_uid, both, who),

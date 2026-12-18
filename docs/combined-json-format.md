@@ -1,4 +1,4 @@
-# Combined Snort + Suricata JSON (schema `ids.combined-detections` 14.7)
+# Combined Snort + Suricata JSON (schema `ids.combined-detections` 14.8)
 
 Built in the **Alert Explorer** from the alerts its filters choose ("Download
 JSON", or "Send" to the LLM PC), on the **Devices** page from one device's
@@ -80,7 +80,14 @@ fingerprints, so its alerts carry none. The lab names the programs on the
 dashboard's TLS Fingerprints page (or with `scripts/tls_fingerprints.py`);
 `tls_fingerprints` gives the names of the file's fingerprints, keyed by the
 JA4 as Suricata writes it, the JA3 as `ja3:<hash>` and the JA3S as
-`ja3s:<hash>`. A fingerprint nobody has named is not listed. Suricata's own
+`ja3s:<hash>`. A fingerprint nobody has named is not listed. A name the
+dashboard finds reason to doubt (14.8) has a `doubt`, saying why
+(`ids.tls_fingerprints.name_doubts`): another named fingerprint with the
+same JA4 last part (the extensions and signature algorithms, which the TLS
+library sets) is named as made by another TLS library, so one of the two
+names is wrong; or it was named when it had reached one service's sites
+and has reached other services' since, so a name for one app may now be
+too narrow. Read a name with a `doubt` as a guess. Suricata's own
 alerts on fingerprints (`deploy/suricata/tls-fingerprints/tls-fingerprints.rules`,
 SIDs 1000101-1000108) are like any other: a client fingerprint new on the
 network, new for a device, or on the lab's known-bad lists.
@@ -307,7 +314,21 @@ only when the file has something to say about it. Each rule has
   rule, from intel.db's `snort_builtin_docs` ("A built-in Snort rule
   (116:408), with no rule text. Snort's own description of what it
   detects: The IPv4 packet's source address is from the 'current net'
-  (value of zero)");
+  (value of zero)"). Since 14.8 it also words the checks it used to leave
+  out: a buffer's length (`bsize`, `bufferlen`: "the DNS query is 13 bytes
+  long"), the TLS or SSL version (`tls.version:1.0` "the connection's
+  version is TLS 1.0"), what an earlier rule marked (`flowbits:isset`,
+  `xbits`, `flowint`), the connection's protocol (`app-layer-protocol`),
+  how often the rule must have matched (`detection_filter`), DCE/RPC
+  interfaces and operations, file names, types and hashes, checksums,
+  HTTP/2, SIP, Modbus, DNP3 and IEC 104 fields, a buffer's transforms
+  ("the DNS query (with a dot put before it) ends with `.duckdns.org`") and
+  the part a Snort 3 buffer is given (`http_uri:path` "the HTTP URI path",
+  `http_header:field user-agent` "the HTTP user-agent header"). A check it
+  still has no words for is named after them ("It also tests
+  `future_check:7`, which these words leave out"), so `detection` never
+  reads as if the rule tested less than it does: until 14.8,
+  2031491 (`tls.version:1.0`, its only check) read as testing nothing;
 - its `ids_output` part (see The IDS output in parts);
 - its `rule_text`: the rule as written in the local Snort or Suricata rule
   file, its regular expressions' bytes written by value (14.1), `\x81` as `0x81`

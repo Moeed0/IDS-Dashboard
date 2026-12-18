@@ -1387,6 +1387,13 @@ td.bar.suricata {
   color: var(--error);
 }
 
+/* Why a fingerprint's name may be wrong (ids/tls_fingerprints.py name_doubts). */
+.fingerprint-table .name-doubt {
+  margin: 4px 0;
+  padding: 3px 8px;
+  white-space: normal;
+}
+
 
 /* Top rules: the false-positive tick, and where a ticked rule stands. */
 th.tick,

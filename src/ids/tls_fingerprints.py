@@ -16,7 +16,9 @@ handshake's here (``handshake``, ``record_handshakes``):
   (recorded since 14 Dec 2026) and how many connections it opened there
   (counted since 16 Dec 2026: the minutes before have none);
 - ``tls_fingerprint_labels``: the app a person has said a fingerprint is
-  (``set_label``), which the dashboard and the combined JSON show with it;
+  (``set_label``), which the dashboard and the combined JSON show with it,
+  and the sites it had reached then, so that a name the fingerprint has
+  outgrown is pointed out (``name_doubts``);
 - ``tls_servers``: the sites (SNI) each server address was reached as, so
   that an alert with no TLS details of its own (a lone reset, a stream
   event, an IP rule) is named by its server's address (``names_by_address``),
@@ -96,6 +98,18 @@ PROGRAM_SOURCES = {
     "foxio_ja4plus_mapping": "FoxIO's JA4+ mapping",
     "sslbl_ja3": "abuse.ch's SSL Blacklist",
 }
+# The TLS library a name says made a fingerprint, by the words names use for
+# it, the most particular first ("Meta's own TLS" before "own TLS").
+LIBRARY_WORDS = (
+    ("Meta's own TLS (Fizz)", ("fizz", "mvfst", "meta quic", "meta's own tls")),
+    ("Chromium's network stack", ("chromium", "chrome", "cronet", "webview")),
+    ("Android's own TLS", ("system tls", "system's tls", "okhttp", "conscrypt")),
+    ("Windows' SChannel", ("schannel",)),
+    ("a program's own TLS library", ("own tls",)),
+)
+# Second-level names a country's domains are registered under
+# ("daraz.com.pk", "bbc.co.uk"), which keep a third label in ``site_domain``.
+_SECOND_LEVELS = frozenset({"ac", "co", "com", "edu", "go", "gob", "gov", "mil", "ne", "net", "nic", "or", "org"})
 
 TABLES = (
     """
@@ -119,7 +133,8 @@ TABLES = (
         fingerprint TEXT PRIMARY KEY,
         app TEXT NOT NULL,
         note TEXT,
-        updated_ms INTEGER NOT NULL
+        updated_ms INTEGER NOT NULL,
+        sites TEXT
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_tls_fingerprints_last_seen ON tls_fingerprints(last_seen)",
@@ -189,6 +204,55 @@ def create_tables(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(tls_fingerprint_minutes)")}
     if "connections" not in columns:
         conn.execute("ALTER TABLE tls_fingerprint_minutes ADD COLUMN connections INTEGER")
+    # The sites each name was given with, kept since 18 Dec 2026: the names
+    # given before have the sites their fingerprint had reached by then.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tls_fingerprint_labels)")}
+    if "sites" not in columns:
+        conn.execute("ALTER TABLE tls_fingerprint_labels ADD COLUMN sites TEXT")
+        for (fingerprint,) in conn.execute("SELECT fingerprint FROM tls_fingerprint_labels").fetchall():
+            conn.execute(
+                "UPDATE tls_fingerprint_labels SET sites = ? WHERE fingerprint = ?",
+                (json.dumps(_sites_reached(conn, fingerprint)), fingerprint),
+            )
+
+
+def _sites_reached(conn: sqlite3.Connection, fingerprint: str) -> list[str]:
+    """The sites a fingerprint has reached on every device (the newest
+    ``MAX_SITES`` of each), each once."""
+    sites: list[str] = []
+    for (stored,) in conn.execute("SELECT sites FROM tls_fingerprints WHERE fingerprint = ?", (fingerprint,)):
+        sites.extend(site for site in _list(stored) if site not in sites)
+    return sites
+
+
+def library_part(fingerprint: str) -> str | None:
+    """A JA4's last part: the hash of the TLS extensions and signature
+    algorithms the client sent, which its TLS library sets, where its first
+    parts (the version, the counts, the ALPN and the ciphers) are often what
+    the program picked; None for a JA3."""
+    parts = fingerprint.split("_")
+    return parts[2] if len(parts) == 3 and re.fullmatch(r"[0-9a-f]{12}", parts[2]) else None
+
+
+def named_library(app: str) -> str | None:
+    """The TLS library a name says made its fingerprint ("Cronet (Chromium)
+    in Android apps" says Chromium's network stack), from ``LIBRARY_WORDS``;
+    None when the name says none."""
+    text = app.lower()
+    return next((library for library, words in LIBRARY_WORDS if any(word in text for word in words)), None)
+
+
+def site_domain(site: str) -> str:
+    """The domain a site (SNI) belongs to, for the sites of no known service:
+    its last two labels, or three under a country's second level
+    ("digitalapp.meezanbank.com" gives "meezanbank.com", "x.daraz.com.pk"
+    "daraz.com.pk"); an address is kept whole."""
+    site = site.lower().rstrip(".")
+    if address(site) is not None:
+        return site
+    labels = site.split(".")
+    keep = 3 if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVELS else 2
+    return ".".join(labels[-keep:])
 
 
 def _text(value: Any) -> str | None:
@@ -488,17 +552,169 @@ def _has_tables(conn: sqlite3.Connection) -> bool:
     ).fetchone()[0] > 0
 
 
-def labels(db_path: Path | str) -> dict[str, dict[str, Any]]:
-    """Every fingerprint a person has named: {fingerprint: {app, note}}."""
+def labels(
+    db_path: Path | str, intel_db: Path | str | None = None, *, with_doubts: bool = False
+) -> dict[str, dict[str, Any]]:
+    """Every fingerprint a person has named: {fingerprint: {app, note}}, and
+    with ``with_doubts`` its ``doubt`` when ``name_doubts`` finds a reason
+    the name may be wrong (the sites' services from the threat-intel
+    database ``intel_db``)."""
     with closing(_connect(db_path)) as conn:
         if not _has_tables(conn):
             return {}
-        return {
-            fingerprint: {"app": app, "note": note}
-            for fingerprint, app, note in conn.execute(
-                "SELECT fingerprint, app, note FROM tls_fingerprint_labels"
+        named = _named(conn)
+        reached = _all_sites_reached(conn) if with_doubts else {}
+    doubts: dict[str, list[str]] = {}
+    if with_doubts:
+        intel = Intel(intel_db)
+        try:
+            doubts = name_doubts(named, reached, intel)
+        finally:
+            intel.close()
+    return {
+        fingerprint: {"app": label["app"], "note": label["note"]}
+        | ({"doubt": " ".join(doubts[fingerprint])} if fingerprint in doubts else {})
+        for fingerprint, label in named.items()
+    }
+
+
+def _named(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """Every name: {fingerprint: {app, note, sites}}, ``sites`` those its
+    fingerprint had reached when it was named (None in a database from
+    before they were kept, read only here)."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tls_fingerprint_labels)")}
+    kept = "sites" if "sites" in columns else "NULL"
+    return {
+        fingerprint: {"app": app, "note": note, "sites": None if sites is None else _list(sites)}
+        for fingerprint, app, note, sites in conn.execute(
+            f"SELECT fingerprint, app, note, {kept} FROM tls_fingerprint_labels"
+        )
+    }
+
+
+def _all_sites_reached(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """Every fingerprint's sites, on every device (``_sites_reached``)."""
+    reached: dict[str, list[str]] = {}
+    for fingerprint, stored in conn.execute("SELECT fingerprint, sites FROM tls_fingerprints"):
+        sites = reached.setdefault(fingerprint, [])
+        sites.extend(site for site in _list(stored) if site not in sites)
+    return reached
+
+
+def _quoted(names: list[str], most: int = 2) -> str:
+    """“A” and “B”, and how many more."""
+    shown = [f"“{name}”" for name in names[:most]]
+    if len(names) > most:
+        shown.append(f"{len(names) - most} more")
+    return _named_words(shown)
+
+
+def _named_words(items: list[str], last: str = "and") -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + f" {last} " + items[-1]
+
+
+def _services_of(sites: Iterable[str], intel: Intel) -> list[str]:
+    """The services the sites belong to, by the threat-intel database's
+    names, and for a site of no known service its domain, each once."""
+    found: list[str] = []
+    for group in intel.grouped(sites):
+        names = [group["name"]] if group["name"] else [site_domain(site) for site in group["sites"]]
+        found.extend(name for name in names if name.lower() not in {seen.lower() for seen in found})
+    return found
+
+
+def name_doubts(
+    named: Mapping[str, Mapping[str, Any]],
+    reached: Mapping[str, list[str]],
+    intel: Intel,
+) -> dict[str, list[str]]:
+    """Why a name may be wrong ({fingerprint: [reasons]}, only those with
+    one), from what the fingerprints showed, not from what the names mean:
+
+    - another named fingerprint has the same library part
+      (``library_part``), but its name says another TLS library made it: one
+      of the two names is wrong. On 30 Nov 2026 six fingerprints of
+      Android's own TLS were named Cronet, Chromium's network stack built
+      into apps, as their ciphers are Chrome's too, beside others named
+      Android's own TLS with the same last parts;
+    - it was named when it had reached one service's sites, and has
+      reached other services' since (by the threat-intel database's service
+      names; a site of no known service counts by its domain): a name for
+      one app on a fingerprint many apps share ("Clash of Clans" on a
+      fingerprint a test API and an ERP's staging server were reached with
+      too). Without the database's service names this is not checked: one
+      service's sites under several domains (facebook.com, fbcdn.net) would
+      count as several.
+
+    ``named`` {fingerprint: {app, sites}}, ``sites`` those its fingerprint
+    had reached when it was named (None when not kept); ``reached``
+    {fingerprint: [site]}, those it has reached on every device."""
+    doubts: dict[str, list[str]] = {}
+    said = {
+        fingerprint: (library_part(fingerprint), named_library(str(label.get("app") or "")))
+        for fingerprint, label in named.items()
+    }
+    for fingerprint, (part, library) in said.items():
+        if not (part and library):
+            continue
+        others = [
+            (str(named[other]["app"]), other_library)
+            for other, (other_part, other_library) in said.items()
+            if other != fingerprint and other_part == part and other_library not in (None, library)
+        ]
+        if others:
+            names = _unique(app for app, _ in others)
+            libraries = _unique(other_library for _, other_library in others)
+            doubts.setdefault(fingerprint, []).append(
+                f"Its name says {library} made it, but {_quoted(names)}, with the same library part "
+                f"({part}), {'is' if len(names) == 1 else 'are'} named as made by "
+                f"{_named_words(libraries, 'or')}: one of these names is wrong."
             )
-        }
+    if "site_services" not in intel.tables:
+        return doubts
+    for fingerprint, label in named.items():
+        then = label.get("sites")
+        before = _services_of(then, intel) if then else []
+        if len(before) != 1:
+            continue
+        since = [
+            service for service in _services_of(reached.get(fingerprint, []), intel)
+            if service.lower() != before[0].lower()
+        ]
+        if since:
+            shown = _named_words(since[:4] + ([f"{len(since) - 4} more"] if len(since) > 4 else []))
+            doubts.setdefault(fingerprint, []).append(
+                f"It was named when it had reached only {before[0]}'s sites, and has reached {shown} since."
+            )
+    return doubts
+
+
+def name_conflict(db_path: Path | str, fingerprint: str, app: str) -> str | None:
+    """Why naming ``fingerprint`` ``app`` goes against the other names with
+    its library part (``library_part``): the TLS library the name says made
+    it is not the one most of them say; None when it is, or when the name
+    or they say none. What scripts/tls_fingerprints.py --label checks before
+    it saves a name: a name that corrects a wrong one (most of the others
+    saying what it says) is saved, one that repeats a mistake is not."""
+    part, library = library_part(fingerprint), named_library(app)
+    if not (part and library):
+        return None
+    with closing(_connect(db_path)) as conn:
+        named = _named(conn) if _has_tables(conn) else {}
+    said: dict[str, list[str]] = {}
+    for other, label in named.items():
+        other_library = named_library(str(label["app"]))
+        if other != fingerprint and other_library and library_part(other) == part:
+            said.setdefault(other_library, []).append(str(label["app"]))
+    mine = len(said.get(library, []))
+    against = {other: names for other, names in said.items() if other != library and len(names) >= mine}
+    if not against:
+        return None
+    most = max(against, key=lambda other: len(against[other]))
+    return (
+        f"The other names with its library part ({part}) say {most} made it, not {library}: "
+        f"{_quoted(_unique(against[most]), most=3)}."
+    )
 
 
 def _unique(names: Iterable[str | None]) -> list[str]:
@@ -695,13 +911,30 @@ def fingerprint_list(db_path: Path | str, intel_db: Path | str | None = None) ->
             """
         ).fetchall() if hellos else []
         given = given_names(conn)
+        named = _named(conn)
     intel = Intel(intel_db)
     try:
         listed = [_with_names(row, intel) for row in _rows(rows)]
         who = names_of((row["device"] for row in listed), given, intel)
+        reached: dict[str, list[str]] = {}
+        for row in listed:
+            sites = reached.setdefault(row["fingerprint"], [])
+            sites.extend(site for site in row["sites"] if site not in sites)
+        doubts = name_doubts(named, reached, intel)
         for row in listed:
             if row["device"] in who:
                 row["device_name"] = who[row["device"]]
+            # The names of the other fingerprints its TLS library made,
+            # to name it by (and to doubt its own by).
+            part = library_part(row["fingerprint"])
+            row["same_library"] = [
+                app for app in _unique(
+                    label["app"] for other, label in named.items()
+                    if part and other != row["fingerprint"] and library_part(other) == part
+                )
+                if app.lower() != (row["app"] or "").lower()
+            ]
+            row["name_doubts"] = doubts.get(row["fingerprint"], [])
         return {
             "fingerprints": listed,
             "packet_only": [
@@ -756,7 +989,8 @@ def set_label(
     now_ms: int,
 ) -> None:
     """Names the program a fingerprint (a JA4, ``ja3:<hash>`` or a JA3
-    hash) is; an empty ``app`` takes the name away."""
+    hash) is, keeping the sites it has reached so far (``name_doubts``); an
+    empty ``app`` takes the name away."""
     fingerprint = (fingerprint or "").strip()
     if not fingerprint or len(fingerprint) > 200:
         raise ValueError("a fingerprint is needed (a JA4, or ja3:<hash>)")
@@ -773,9 +1007,9 @@ def set_label(
         create_tables(conn)
         if app:
             conn.execute(
-                "INSERT OR REPLACE INTO tls_fingerprint_labels (fingerprint, app, note, updated_ms) "
-                "VALUES (?, ?, ?, ?)",
-                (fingerprint, app, note, now_ms),
+                "INSERT OR REPLACE INTO tls_fingerprint_labels (fingerprint, app, note, updated_ms, sites) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (fingerprint, app, note, now_ms, json.dumps(_sites_reached(conn, fingerprint))),
             )
         else:
             conn.execute("DELETE FROM tls_fingerprint_labels WHERE fingerprint = ?", (fingerprint,))

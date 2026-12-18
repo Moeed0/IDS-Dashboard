@@ -28,7 +28,7 @@ from ids.combined_detections import WINDOW_LENGTHS
 from ids.config import KNOWN_ENGINES
 from ids.device_names import given_names, names_of
 from ids.dashboard_data import address_spellings, rule_name
-from ids.tls_fingerprints import MINUTE_MS, Intel, address, fingerprint_list
+from ids.tls_fingerprints import MINUTE_MS, Intel, fingerprint_list, site_domain
 from ids.uptime import off_during
 
 # A chart step for each window: the smallest of these that gives at most
@@ -398,24 +398,6 @@ def _services(
         for domain, sites in domains.items()
     ]
     return sorted(services, key=lambda service: (-service["last_ms"], service["name"]))
-
-
-# Second-level names a country's domains are registered under
-# ("daraz.com.pk", "bbc.co.uk"), which keep a third label in ``site_domain``.
-_SECOND_LEVELS = frozenset({"ac", "co", "com", "edu", "go", "gob", "gov", "mil", "ne", "net", "nic", "or", "org"})
-
-
-def site_domain(site: str) -> str:
-    """The domain a site (SNI) belongs to, for the sites of no known service:
-    its last two labels, or three under a country's second level
-    ("digitalapp.meezanbank.com" gives "meezanbank.com", "x.daraz.com.pk"
-    "daraz.com.pk"); an address is kept whole."""
-    site = site.lower().rstrip(".")
-    if address(site) is not None:
-        return site
-    labels = site.split(".")
-    keep = 3 if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVELS else 2
-    return ".".join(labels[-keep:])
 
 
 def _site_minutes(conn: sqlite3.Connection, stored: str, values: dict[str, Any]) -> dict[str, set[int]] | None:

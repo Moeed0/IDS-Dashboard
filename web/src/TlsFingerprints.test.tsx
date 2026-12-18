@@ -49,6 +49,28 @@ describe("Services", () => {
     ]);
   });
 
+  it("warns under a name that may be wrong, and names the fingerprints of the same TLS library", () => {
+    const doubt = "Its name says Chromium's network stack made it, but “Android apps” … one of these names is wrong.";
+    const shown = {
+      ...row([{ name: "Samsung", sites: ["dls.di.runestone.samsung.com"] }]),
+      app: "Cronet (Chromium) in Android apps",
+      name_doubts: [doubt],
+      same_library: ["Android apps (the system's TLS)", "Call of Duty: Mobile", "Huawei system (HiCloud)", "Google apps"],
+    };
+    const html = renderToStaticMarkup(<Services row={shown} />);
+
+    expect(html).toContain('<div class="warning name-doubt">');
+    expect(html).toContain("one of these names is wrong.");
+    expect(html).toContain(
+      "Same TLS library as “Android apps (the system&#x27;s TLS)”, “Call of Duty: Mobile”, “Huawei system (HiCloud)” and 1 more",
+    );
+    expect(html.indexOf("Cronet")).toBeLessThan(html.indexOf("one of these names"));
+    // None of either without them.
+    const plain = renderToStaticMarkup(<Services row={row([{ name: null, sites: ["x.example"] }])} />);
+    expect(plain).not.toContain("name-doubt");
+    expect(plain).not.toContain("Same TLS library");
+  });
+
   it("shows only a tag of the sites when no name is known", () => {
     const shown = row([{ name: null, sites: ["i.golootlo.pk"] }]);
     const html = renderToStaticMarkup(<Services row={shown} />);

@@ -64,6 +64,19 @@ export function Services({ row }: { row: TlsFingerprint }) {
           </span>
         </div>
       )}
+      {(row.name_doubts ?? []).map((doubt) => (
+        <div key={doubt} className="warning name-doubt">
+          {doubt}
+        </div>
+      ))}
+      {(row.same_library?.length ?? 0) > 0 && (
+        <div
+          className="muted"
+          title="Other fingerprints with the same last part of the JA4: the TLS extensions and signature algorithms, which the TLS library sets"
+        >
+          Same TLS library as {sameLibrary(row.same_library ?? [])}
+        </div>
+      )}
       {!tags.length && !program && <div className="muted">none named</div>}
       {tags.length > 0 && (
         <div className="service-tags">
@@ -82,6 +95,14 @@ export function Services({ row }: { row: TlsFingerprint }) {
       {opened && <div className="opened">{opened.sites.join(", ")}</div>}
     </div>
   );
+}
+
+/** The names of the fingerprints made by the same TLS library: the first
+ * three, and how many more. */
+export function sameLibrary(names: string[]): string {
+  const shown = names.slice(0, 3).map((name) => `“${name}”`);
+  if (names.length > 3) shown.push(`${names.length - 3} more`);
+  return shown.length < 2 ? shown.join("") : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
 }
 
 /** Its services' tags, in the order of its services (the sites of no known
@@ -254,7 +275,9 @@ export function TlsFingerprints({ onUnauthorized }: { onUnauthorized: () => void
         November 2026); the fingerprints are recorded here either way. A tag with a number opens what it counts: a
         service&apos;s sites, or a fingerprint&apos;s other JA3s. &quot;✓&quot; under the connections: that many of its
         handshakes were worked out again here from the Client Hello in Suricata&apos;s saved packets (the connections
-        it alerted on) and gave the same JA4.
+        it alerted on) and gave the same JA4. A name with a warning under it may be wrong: another fingerprint
+        made by the same TLS library (the same last part of the JA4) is named as made by another one, or it has
+        reached other services&apos; sites since it was named.
       </p>
       {(data?.packet_only?.length ?? 0) > 0 && (
         <div className="differs">

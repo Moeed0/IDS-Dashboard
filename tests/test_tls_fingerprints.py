@@ -25,6 +25,8 @@ from ids.tls_fingerprints import (
     QUIC_WAIT_MS,
     Intel,
     connection_names,
+    create_tables,
+    name_conflict,
     names_by_address,
     name_source,
     server_sites,
@@ -353,7 +355,7 @@ def test_the_combined_json_names_the_fingerprints_its_alerts_carry():
 
     document = build_combined_detections(rows, window_start=start, window_end=end, fingerprint_labels=named)
 
-    assert document["schema_version"] == "14.7"
+    assert document["schema_version"] == "14.8"
     assert document["tls_fingerprints"] == {
         CHROME_LIKE: {"app": "Chrome"},
         "ja3:284deaeae14ea5ddc96c5d7e59855422": {"app": "Python", "note": "a test script"},
@@ -696,3 +698,141 @@ def test_an_address_no_handshake_went_to_is_named_by_its_owner(tmp_path):
     # One that doesn't repeat it is kept.
     assert owner_name("PMCL /LDI IP TRANSIT") == "PMCL /LDI IP TRANSIT"
     intel.close()
+
+
+# Three fingerprints of Android's own TLS: the same last part (its
+# extensions and signature algorithms), each with other ciphers or ALPN.
+ANDROID = "t13d1713h1_5b57614c22b0_eca864cca44a"
+OKHTTP = "t13d1513h2_8daaf6152771_eca864cca44a"
+GAME = "t13i1712h1_5b57614c22b0_eca864cca44a"
+
+
+def _reached(path, fingerprint, *sites, time_ms=1_000):
+    """Handshakes of ``fingerprint`` to each site, each server answering."""
+    with closing(sqlite3.connect(path)) as conn:
+        record_handshakes(conn, [
+            {
+                "device": "192.168.50.165", "fingerprint": fingerprint, "ja4": fingerprint, "protocol": "tls",
+                "site": site, "server": "142.250.1.1", "time_ms": time_ms + index, "ja3s": "a" * 32,
+                "flow_id": None,
+            }
+            for index, site in enumerate(sites)
+        ])
+        conn.commit()
+
+
+def test_a_name_that_says_another_tls_library_than_its_library_part_is_doubted(tmp_path):
+    from test_dashboard_api import _get
+
+    path = _database(tmp_path)
+    _reached(path, OKHTTP, "dls.di.runestone.samsung.com")
+    set_label(path, ANDROID, "Android apps (the system's TLS)", now_ms=1)
+    set_label(path, GAME, "Call of Duty: Mobile (game server, system TLS)", now_ms=1)
+    # On 30 Nov 2026 the ciphers it shares with Chrome had it named Cronet.
+    set_label(path, OKHTTP, "Cronet (Chromium) in Android apps", now_ms=2)
+    # Another library part: no doubt for its Chromium.
+    set_label(path, CHROME_LIKE, "Chrome", now_ms=2)
+
+    named = labels(path, with_doubts=True)
+    assert named[OKHTTP]["doubt"] == (
+        "Its name says Chromium's network stack made it, but “Android apps (the system's TLS)” and “Call of "
+        "Duty: Mobile (game server, system TLS)”, with the same library part (eca864cca44a), are named as made "
+        "by Android's own TLS: one of these names is wrong."
+    )
+    assert "Chromium's network stack" in named[ANDROID]["doubt"]
+    assert "doubt" not in named[CHROME_LIKE]
+    # As the alert lists read them: no doubts looked for.
+    assert labels(path)[OKHTTP] == {"app": "Cronet (Chromium) in Android apps", "note": None}
+    row = next(row for row in fingerprint_list(path)["fingerprints"] if row["fingerprint"] == OKHTTP)
+    assert row["same_library"] == ["Android apps (the system's TLS)", "Call of Duty: Mobile (game server, system TLS)"]
+    assert row["name_doubts"] == [named[OKHTTP]["doubt"]]
+
+    # --label's check: a name against most of the others of its library part
+    # is not saved...
+    assert name_conflict(path, "t13d1514h2_8daaf6152771_eca864cca44a", "Cronet (Chromium)") == (
+        "The other names with its library part (eca864cca44a) say Android's own TLS made it, not Chromium's "
+        "network stack: “Android apps (the system's TLS)” and “Call of Duty: Mobile (game server, system TLS)”."
+    )
+    # ...one that corrects a wrong one, says no library or is a JA3's is.
+    assert name_conflict(path, OKHTTP, "Android apps (OkHttp on the system's TLS)") is None
+    assert name_conflict(path, OKHTTP, "Samsung's apps") is None
+    assert name_conflict(path, "ja3:8ecf4858a704c8936042f20a8bedee04", "Chrome") is None
+
+    # Named through the API, it is told what may be wrong: nothing for a
+    # name that agrees with the others, why for one that does not.
+    app = create_app(db_path=path, ids_sources={}, token=None, rule_intelligence=None, web_dist=None)
+    status, _, body = _get(
+        app, "/tls-fingerprints/label", token=None, method="POST", fingerprint=OKHTTP,
+        app="Android apps (OkHttp on the system's TLS)",
+    )
+    assert json.loads(body) == {"saved": True}
+    status, _, body = _get(
+        app, "/tls-fingerprints/label", token=None, method="POST",
+        fingerprint="t13d1514h2_8daaf6152771_eca864cca44a", app="Cronet (Chromium) in Android apps",
+    )
+    assert status == 200 and "one of these names is wrong" in json.loads(body)["doubt"]
+
+
+def test_a_name_given_for_one_service_is_doubted_once_it_reaches_others(tmp_path):
+    path = _database(tmp_path)
+    intel = _intel_db(tmp_path)
+    _reached(path, OKHTTP, "www.youtube.com", "rr3---sn-a5mekn6s.googlevideo.com")
+    set_label(path, OKHTTP, "YouTube app", now_ms=1)
+    assert "doubt" not in labels(path, intel, with_doubts=True)[OKHTTP]
+
+    # A fingerprint many apps share: other services' sites reached since.
+    _reached(path, OKHTTP, "mail.google.com", "jsonplaceholder.typicode.com", time_ms=5_000)
+    assert labels(path, intel, with_doubts=True)[OKHTTP]["doubt"] == (
+        "It was named when it had reached only YouTube's sites, and has reached Google and typicode.com since."
+    )
+    # Without the services' names it is not checked: one service's sites
+    # under several domains would count as several services.
+    assert "doubt" not in labels(path, tmp_path / "missing.db", with_doubts=True)[OKHTTP]
+    # Named again, it is checked from then on.
+    set_label(path, OKHTTP, "Android apps (the system's TLS)", now_ms=2)
+    assert "doubt" not in labels(path, intel, with_doubts=True)[OKHTTP]
+
+
+def test_the_names_given_before_their_sites_were_kept_get_the_sites_reached_by_then(tmp_path):
+    path = _database(tmp_path)
+    _reached(path, OKHTTP, "www.youtube.com")
+    with closing(sqlite3.connect(path)) as conn:
+        # The table as it was until 18 Dec 2026.
+        conn.execute("DROP TABLE tls_fingerprint_labels")
+        conn.execute(
+            "CREATE TABLE tls_fingerprint_labels "
+            "(fingerprint TEXT PRIMARY KEY, app TEXT NOT NULL, note TEXT, updated_ms INTEGER NOT NULL)"
+        )
+        conn.execute("INSERT INTO tls_fingerprint_labels VALUES (?, 'YouTube app', NULL, 1)", (OKHTTP,))
+        conn.commit()
+
+    # Read only, as the dashboard reads it before the collector has started.
+    assert labels(path, with_doubts=True) == {OKHTTP: {"app": "YouTube app", "note": None}}
+    with closing(sqlite3.connect(path)) as conn:
+        create_tables(conn)
+        conn.commit()
+        assert json.loads(conn.execute("SELECT sites FROM tls_fingerprint_labels").fetchone()[0]) == [
+            "www.youtube.com"
+        ]
+
+
+def test_naming_a_fingerprint_against_its_library_part_needs_force(tmp_path, monkeypatch, capsys):
+    import scripts.tls_fingerprints as script
+
+    path = _database(tmp_path)
+    monkeypatch.setenv("IDS_DB_FILE", str(path))
+    set_label(path, ANDROID, "Android apps (the system's TLS)", now_ms=1)
+
+    monkeypatch.setattr("sys.argv", ["tls_fingerprints.py", "--label", OKHTTP, "Cronet (Chromium) in Android apps"])
+    with pytest.raises(SystemExit) as stopped:
+        script.main()
+    assert str(stopped.value).startswith(
+        "Not saved. The other names with its library part (eca864cca44a) say Android's own TLS made it"
+    )
+    assert OKHTTP not in labels(path)
+
+    monkeypatch.setattr("sys.argv", [*script.sys.argv, "--force"])
+    script.main()
+    assert labels(path)[OKHTTP]["app"] == "Cronet (Chromium) in Android apps"
+    printed = capsys.readouterr().out
+    assert printed.startswith("Saved.\nCheck it: Its name says Chromium's network stack made it")

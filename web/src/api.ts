@@ -671,6 +671,12 @@ export interface TlsFingerprint {
   /** Its sites under the service each belongs to, each service once; the
    * sites of no known service last, with a null name. */
   services: { name: string | null; sites: string[] }[];
+  /** The names of the other fingerprints with the same last part of the
+   * JA4 (its TLS extensions and signature algorithms): made by the same TLS
+   * library, by another program or with other ciphers. */
+  same_library?: string[];
+  /** Why its name may be wrong (ids/tls_fingerprints.py name_doubts). */
+  name_doubts?: string[];
 }
 
 /** A lab device the Devices page offers (/device), the most alerts first. */

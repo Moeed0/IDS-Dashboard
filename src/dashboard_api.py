@@ -94,6 +94,7 @@ from ids.rule_list import (
 from ids.build_rule_index import DB_FILE as RULE_INDEX
 from ids.test_alert import result_path
 from ids.tls_fingerprints import fingerprint_list, set_label
+from ids.tls_fingerprints import labels as fingerprint_labels
 from ids.uptime import machine_off_periods
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -459,7 +460,7 @@ def create_app(
         try:
             built = selection_export(
                 db_path, _alert_filter(request, engines), rule_intelligence=rule_intelligence,
-                engines=engines, max_alerts=export_max_alerts,
+                engines=engines, max_alerts=export_max_alerts, intel_db=intel_db,
             )
         except TooManyAlerts as exc:
             return JSONResponse({"error": str(exc)}, status_code=413)
@@ -537,18 +538,21 @@ def create_app(
 
     def tls_fingerprint_label(request: Request) -> Response:
         """Names the program a fingerprint is (``app``; empty takes the name
-        away), with an optional ``note``."""
+        away), with an optional ``note``; ``doubt`` says what may be wrong
+        with the name (ids.tls_fingerprints.name_doubts)."""
+        fingerprint = request.query_params.get("fingerprint", "")
         try:
             set_label(
                 db_path,
-                request.query_params.get("fingerprint", ""),
+                fingerprint,
                 request.query_params.get("app", ""),
                 request.query_params.get("note"),
                 now_ms=int(time.time() * 1000),
             )
         except ValueError as exc:
             raise BadRequest(str(exc)) from None
-        return JSONResponse({"saved": True})
+        doubt = fingerprint_labels(db_path, intel_db, with_doubts=True).get(fingerprint.strip(), {}).get("doubt")
+        return JSONResponse({"saved": True, **({"doubt": doubt} if doubt else {})})
 
     def device_names(request: Request) -> Response:
         """The names given to the lab's devices: {address: {name, note, updated_ms}}."""
@@ -687,7 +691,7 @@ def create_app(
             built = combined_export(
                 db_path, found["start_ms"], found["end_ms"], _length(request),
                 rule_intelligence=rule_intelligence, engines=engines,
-                archive_dir=archive_dir, max_alerts=export_max_alerts,
+                archive_dir=archive_dir, max_alerts=export_max_alerts, intel_db=intel_db,
             )
         except TooManyAlerts as exc:
             return JSONResponse({"error": str(exc)}, status_code=413)

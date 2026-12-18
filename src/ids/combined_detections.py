@@ -64,7 +64,7 @@ from ids.tls_fingerprints import fingerprints_in
 
 
 SCHEMA_ID = "ids.combined-detections"
-SCHEMA_VERSION = "14.7"
+SCHEMA_VERSION = "14.8"
 
 PKT = ZoneInfo("Asia/Karachi")
 

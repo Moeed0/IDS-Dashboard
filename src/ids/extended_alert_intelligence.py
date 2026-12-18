@@ -1438,10 +1438,57 @@ _RULE_BUFFER_LABELS = {
     "sip_body": "SIP body",
     "raw_data": "raw data",
     "tcp.hdr": "TCP header",
+    # Missing until 18 Dec 2026: a content after one of these was described
+    # as in whatever buffer came before it.
+    "http.host.raw": "raw HTTP Host header",
+    "http_content_type": "HTTP Content-Type header",
+    "http_version": "HTTP version",
+    "http_stat_msg": "HTTP status message",
+    "http_param": "HTTP parameter",
+    "http2_frame_header": "HTTP/2 frame header",
+    "http2_frame_data": "HTTP/2 frame data",
+    "tls_cert_subject": "TLS certificate subject",
+    "tls_cert_issuer": "TLS certificate issuer",
+    "tls_cert_serial": "TLS certificate serial number",
+    "ja3.string": "JA3 string",
+    "ssh.software": "SSH software version",
+    "ssh_software": "SSH software version",
+    "ssh.proto": "SSH protocol version",
+    "ssh_proto": "SSH protocol version",
+    "file.magic": "file type",
+    "modbus_data": "Modbus data",
+    "ipv4.hdr": "IPv4 header",
+    "ipv6.hdr": "IPv6 header",
+    "udp.hdr": "UDP header",
+    "icmpv4.hdr": "ICMP header",
+    "icmpv6.hdr": "ICMPv6 header",
 }
 
+# What a transform does to the buffer before the checks after it see it
+# (Suricata): "the DNS query (with a dot put before it) ends with .evil.com".
+_TRANSFORM_WORDS = {
+    "dotprefix": "with a dot put before it",
+    "to_lowercase": "lowercased",
+    "to_uppercase": "uppercased",
+    "header_lowercase": "with its header names lowercased",
+    "url_decode": "URL-decoded",
+    "strip_whitespace": "with its spaces taken out",
+    "compress_whitespace": "with each run of spaces made one",
+    "strip_pseudo_headers": "without HTTP/2 pseudo-headers",
+    "to_md5": "as its MD5 hash",
+    "to_sha1": "as its SHA-1 hash",
+    "to_sha256": "as its SHA-256 hash",
+    "from_base64": "base64-decoded",
+    "pcrexform": "cut down by a regular expression",
+    "xor": "XOR-decoded",
+}
+# The parts of a URI Snort 3's http_uri / http_raw_uri can be given.
+_URI_PARTS = {"scheme", "host", "port", "path", "query", "fragment"}
+
+# An option's value runs to the first ";" not in quotes or escaped ("\;", as
+# in some Snort references' URLs).
 _RULE_OPTION_RE = re.compile(
-    r'\s*([A-Za-z_][\w.-]*)\s*(?::\s*((?:"(?:[^"\\]|\\.)*"|[^;])*))?;'
+    r'\s*([A-Za-z_][\w.-]*)\s*(?::\s*((?:"(?:[^"\\]|\\.)*"|\\.|[^;\\])*))?;'
 )
 
 # ICMP message types; 128 and above exist only in ICMPv6.
@@ -1507,7 +1554,59 @@ _NUMBER_CHECKS = {
     "urilen": ("the URI is", " bytes long"),
     "fragoffset": ("the IP fragment offset is", ""),
     "tos": ("the IP type of service is", ""),
+    "http2.window": ("the HTTP/2 window size is", ""),
+    "snmp.version": ("the SNMP version is", ""),
+    "http_num_headers": ("the number of HTTP headers is", ""),
+    "filesize": ("the file's size is", " bytes"),
 }
+# Options that say which value a protocol's field has, and the field.
+_FIELD_CHECKS = {
+    "dcerpc.opnum": "the DCE/RPC operation number",
+    "dce_opnum": "the DCE/RPC operation number",
+    "http2.frametype": "the HTTP/2 frame type",
+    "http2.errorcode": "the HTTP/2 error code",
+    "sip_method": "the SIP method",
+    "sip_stat_code": "the SIP status code",
+    "modbus_func": "the Modbus function",
+    "iec104_asdu_func": "the IEC 60870-5-104 message type",
+    "file_type": "the file type",
+    "ftpdata_command": "the FTP command its data connection is for",
+}
+# Suricata's checksum checks ("ipv4-csum:invalid") and the header each is in.
+_CHECKSUM_HEADERS = {
+    "ipv4-csum": "IPv4", "tcpv4-csum": "TCP", "udpv4-csum": "UDP", "icmpv4-csum": "ICMP",
+    "tcpv6-csum": "TCP", "udpv6-csum": "UDP", "icmpv6-csum": "ICMPv6",
+}
+_TLS_VERSIONS = {"1.0": "TLS 1.0", "1.1": "TLS 1.1", "1.2": "TLS 1.2", "1.3": "TLS 1.3", "ssl3": "SSL 3.0"}
+_SSL_VERSIONS = {
+    "sslv2": "SSL 2.0", "sslv3": "SSL 3.0", "tls1.0": "TLS 1.0", "tls1.1": "TLS 1.1",
+    "tls1.2": "TLS 1.2", "tls1.3": "TLS 1.3",
+}
+# What an xbits mark is kept on ("track ip_src").
+_XBITS_TRACKED = {
+    "ip_src": "the source address", "ip_dst": "the destination address", "ip_pair": "this pair of addresses",
+}
+_DETECTION_TRACKED = {
+    "by_src": " for the same source address", "by_dst": " for the same destination address",
+    "by_both": " for the same pair of addresses", "by_flow": " in the same connection",
+}
+# The options a rule's description words by name in _option_words.
+_WORDED_BY_NAME = frozenset({
+    "tls.version", "ssl_version", "app-layer-protocol", "flowbits", "xbits", "flowint",
+    "detection_filter", "dcerpc.iface", "dce_iface", "tls.fingerprint", "filemagic", "fileext",
+    "filename", "filemd5", "filesha1", "filesha256", "asn1", "dnp3_ind", "http_header_test",
+    "cvs", "ftpbounce",
+    *_FIELD_CHECKS, *_CHECKSUM_HEADERS,
+})
+# Options that are no check of the traffic: what the rule is, and what it
+# does when it matches (sets a flowbit, stores the file), or a value it
+# reads for a later check (byte_extract).
+_NOT_CHECKS = frozenset({
+    "msg", "sid", "rev", "gid", "classtype", "reference", "metadata", "priority", "target",
+    "rem", "fast_pattern", "rawbytes", "tag", "noalert", "filestore", "threshold", "requires",
+    "prefilter", "bypass", "tls.store", "byte_extract", "byte_math", "base64_decode",
+    "ber_data", "ber_skip", "replace", "stream_reassemble", "nocase",
+})
 _HEX_BLOCK_RE = re.compile(r"\|([0-9A-Fa-f\s]+)\|")
 # "alert ip SRC SPORT -> DST DPORT (": Snort 3 service rules have no header.
 _RULE_HEADER_RE = re.compile(
@@ -1793,12 +1892,27 @@ def _rule_conditions(rule_text: Any) -> list[dict[str, Any]]:
 
     conditions: list[dict[str, Any]] = []
     buffer = None
+    # The transforms the rule put on the buffer (dotprefix, to_lowercase).
+    transforms: list[str] = []
     for match in _RULE_OPTION_RE.finditer(text[start + 1:end]):
         name = match.group(1).lower()
         value = (match.group(2) or "").strip()
 
-        if name in _RULE_BUFFER_LABELS and not value:
-            buffer = _RULE_BUFFER_LABELS[name]
+        if name in _RULE_BUFFER_LABELS:
+            # Snort 3 gives some an option: "http_uri:path".
+            buffer = _buffer_with_option(name, value) if value else _RULE_BUFFER_LABELS[name]
+            transforms = []
+            continue
+
+        if name in _TRANSFORM_WORDS:
+            transforms.append(_TRANSFORM_WORDS[name])
+            continue
+
+        # The buffer's length (Suricata's bsize, Snort 3's bufferlen).
+        if name in ("bsize", "bufferlen") and value:
+            conditions.append({"type": "size", "buffer": buffer, "value": value})
+            if transforms:
+                conditions[-1]["transforms"] = list(transforms)
             continue
 
         if name in ("content", "pcre"):
@@ -1828,6 +1942,8 @@ def _rule_conditions(rule_text: Any) -> list[dict[str, Any]]:
                 }
                 if position:
                     condition["position"] = {key: number.strip() for key, number in position.items()}
+            if transforms:
+                condition["transforms"] = list(transforms)
             conditions.append(condition)
             continue
 
@@ -1844,13 +1960,142 @@ def _rule_conditions(rule_text: Any) -> list[dict[str, Any]]:
             conditions.append({"type": name, "value": value, "buffer": buffer})
             continue
 
-        # Snort 2 style content modifiers apply to the previous content.
-        if name in _RULE_BUFFER_LABELS and conditions and not value:
-            conditions[-1]["buffer"] = _RULE_BUFFER_LABELS[name]
-        elif name == "nocase" and conditions:
+        if name == "nocase" and conditions:
             conditions[-1]["nocase"] = True
 
     return conditions
+
+
+def _buffer_with_option(name: str, value: str) -> str:
+    """A Snort 3 buffer given an option, in words: "http_uri:path" is the
+    HTTP URI path, "http_header:field user-agent" the HTTP user-agent
+    header, 'http_param:"id"' the HTTP parameter `id`; its plain name for
+    an option that names no part (until 18 Dec 2026 a buffer with an
+    option was missed, and its contents read as in the buffer before)."""
+    label = _RULE_BUFFER_LABELS[name]
+    for option in (part.strip() for part in value.split(",")):
+        word, _, rest = option.partition(" ")
+        if name in ("http_uri", "http_raw_uri") and option in _URI_PARTS:
+            return f"{label} {option}"
+        if word == "field" and rest.strip():
+            return f"{label.removesuffix('headers').rstrip()} {rest.strip()} header"
+        if name == "http_param" and option.startswith('"'):
+            return f"{label} `{option.strip(chr(34))}`"
+    return label
+
+
+def _listed(value: str, names: Mapping[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """A comma list's values ("sslv3,!tls1.0"), in words when ``names`` has
+    them: those it must be, and those it must not ("!")."""
+    items = [item.strip().strip('"') for item in value.split(",") if item.strip().strip('"')]
+    named = [(names or {}).get(item.lstrip("!").lower(), item.lstrip("!")) for item in items]
+    return (
+        [word for item, word in zip(items, named) if not item.startswith("!")],
+        [word for item, word in zip(items, named) if item.startswith("!")],
+    )
+
+
+def _is_one_of(what: str, value: str, names: Mapping[str, str] | None = None) -> str:
+    """"the connection's version is SSL 3.0 or TLS 1.0, and not TLS 1.2"."""
+    wanted, unwanted = _listed(value, names)
+    if not wanted:
+        return f"{what} is not {_named_list_words(unwanted, 'or')}"
+    text = f"{what} is {_named_list_words(wanted, 'or')}"
+    return f"{text}, and not {_named_list_words(unwanted, 'or')}" if unwanted else text
+
+
+def _marks(name: str, value: str) -> str | None:
+    """flowbits / xbits isset and isnotset: what an earlier rule marked (the
+    connection, or an address for xbits); None when the rule sets a mark."""
+    parts = [part.strip() for part in value.split(",")]
+    if parts[0].lower() not in ("isset", "isnotset") or len(parts) < 2 or not parts[1]:
+        return None
+    marks = [f"`{mark.strip()}`" for mark in re.split(r"[|&]", parts[1]) if mark.strip()]
+    listed = _named_list_words(marks, "and" if "&" in parts[1] else "or")
+    who = "this connection"
+    if name == "xbits":
+        track = next((part.split()[-1] for part in parts[2:] if part.startswith("track")), "")
+        who = _XBITS_TRACKED.get(track, "this traffic")
+    if parts[0].lower() == "isset":
+        return f"an earlier rule marked {who} {listed}"
+    return f"no earlier rule has marked {who} {listed}"
+
+
+def _option_words(name: str, value: str) -> str | None:
+    """One of the checks ``_WORDED_BY_NAME`` lists in words ("tls.version:1.0"
+    is "the TLS version is TLS 1.0"); None for one that is no check of the
+    traffic (flowbits:set, flowint's +). Until 18 Dec 2026 these were left
+    out, so a rule whose only check was one of them read as checking
+    nothing ("ET INFO TLSv1.0 Used in Session")."""
+    # A value that must not match starts with "!"; quotes are not part of it.
+    negated = value.startswith("!")
+    plain = value.lstrip("!").strip().strip('"')
+    is_ = "is not" if negated else "is"
+    contains = "does not contain" if negated else "contains"
+    if name == "tls.version":
+        return f"the connection's version {is_} {_TLS_VERSIONS.get(plain.lower(), plain)}"
+    if name == "ssl_version":
+        return _is_one_of("the connection's version", value, _SSL_VERSIONS)
+    if name == "app-layer-protocol":
+        protocol = plain.split(",")[0].strip()
+        if protocol == "failed":
+            return f"Suricata {'could' if negated else 'could not'} tell the connection's protocol"
+        return f"the connection's protocol {is_} {protocol}"
+    if name in ("flowbits", "xbits"):
+        return _marks(name, value)
+    if name == "flowint":
+        parts = [part.strip() for part in value.split(",")]
+        counter = f"the connection's counter `{parts[0]}`"
+        if len(parts) >= 2 and parts[1] == "isset":
+            return f"{counter} is set"
+        if len(parts) >= 2 and parts[1] in ("notset", "isnotset"):
+            return f"{counter} is not set"
+        if len(parts) >= 3 and parts[1] in ("==", "!=", "<", ">", "<=", ">="):
+            return f"{counter} is {_compared(parts[1].replace('==', '=') + parts[2])}"
+        return None
+    if name == "detection_filter":
+        fields = dict(
+            part.strip().split(None, 1) for part in value.split(",") if len(part.strip().split(None, 1)) == 2
+        )
+        count, seconds = fields.get("count", "").strip(), fields.get("seconds", "").strip()
+        if not (count and seconds):
+            return f"its rate test (`detection_filter:{value}`) is passed"
+        return (
+            f"the rule has matched more than {count} times"
+            f"{_DETECTION_TRACKED.get(fields.get('track', '').strip(), '')}"
+            f" within {seconds} second{'' if seconds == '1' else 's'}"
+        )
+    if name in ("dcerpc.iface", "dce_iface"):
+        uuid = re.search(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value)
+        return f"the DCE/RPC interface is {uuid.group(0).lower() if uuid else value}"
+    if name in _FIELD_CHECKS:
+        return _is_one_of(_FIELD_CHECKS[name], value)
+    if name in _CHECKSUM_HEADERS:
+        return f"the {_CHECKSUM_HEADERS[name]} checksum is {plain}"
+    if name == "tls.fingerprint":
+        return f"the TLS certificate's SHA-1 fingerprint {is_} {plain}"
+    if name == "filemagic":
+        return f'the file\'s type (as libmagic names it) {contains} "{plain}"'
+    if name == "fileext":
+        return f"the file name {'does not end' if negated else 'ends'} in .{plain}"
+    if name == "filename":
+        return f'the file name {contains} "{plain}"'
+    if name in ("filemd5", "filesha1", "filesha256"):
+        algorithm = {"filemd5": "MD5", "filesha1": "SHA-1", "filesha256": "SHA-256"}[name]
+        return f"the file's {algorithm} hash {is_} in the list {plain}"
+    if name == "asn1":
+        problems = [part.strip() for part in value.split(",") if not part.strip().startswith(("absolute_offset", "relative_offset"))]
+        return f"its ASN.1 data shows one of these problems: {', '.join(problems)}"
+    if name == "dnp3_ind":
+        return f"the DNP3 indications include {_named_list_words(_listed(value)[0], 'or')}"
+    if name == "cvs":
+        return "the CVS Entry line is malformed" if value == "invalid-entry" else f"the CVS check `{value}` holds"
+    if name == "http_header_test":
+        field = re.search(r"field\s+([\w-]+)", value)
+        if field and "absent" in value:
+            return f"the HTTP message has no {field.group(1)} header"
+        return f"the HTTP header test `{value}` holds"
+    return None
 
 
 def _rule_header_checks(rule_text: Any) -> list[str]:
@@ -1869,6 +2114,8 @@ def _rule_header_checks(rule_text: Any) -> list[str]:
         value = (match.group(2) or "").strip()
         if name == "sameip":
             numbers.append("the source and destination addresses are the same")
+        elif name == "ftpbounce":
+            numbers.append("the FTP PORT command names another host than the client's (an FTP bounce)")
         if not value:
             continue
         if name in ("itype", "icode"):
@@ -1878,7 +2125,7 @@ def _rule_header_checks(rule_text: Any) -> list[str]:
         elif name in _NUMBER_CHECKS:
             label, unit = _NUMBER_CHECKS[name]
             numbers.append(f"{label} {_compared(value, unit)}")
-        elif name == "flags":
+        elif name in ("flags", "tcp.flags"):
             numbers.append(_bits_check(value, _TCP_FLAG_NAMES, "TCP flags"))
         elif name == "fragbits":
             numbers.append(_bits_check(value, _FRAG_BIT_NAMES, "IP fragment bits"))
@@ -1900,6 +2147,10 @@ def _rule_header_checks(rule_text: Any) -> list[str]:
                 f"Suricata's {_ENGINE_EVENT_SOURCES[name]} reports the "
                 f"`{value}` event"
             )
+        elif name in _WORDED_BY_NAME:
+            words = _option_words(name, value)
+            if words:
+                numbers.append(words)
 
     # Rules may list icode before itype; the code's name depends on the type.
     checks = _header_literal_checks(text)
@@ -1959,6 +2210,11 @@ def _describe_condition(condition: Mapping[str, Any]) -> str:
         words = read_content(pattern)
     where = f"the {buffer}" if buffer else "the inspected data"
     plural = bool(buffer) and str(buffer).endswith("s")
+    # What the rule's transforms did to it first: "(with a dot put before it)".
+    if condition.get("transforms"):
+        where += f" ({', '.join(condition['transforms'])})"
+    if condition.get("type") == "size":
+        return f"{where} {'are' if plural else 'is'} {_compared(str(condition.get('value') or ''), ' bytes')} long"
     if condition.get("type") == "pcre":
         verb = ("do not match" if plural else "does not match") if negated else (
             "match" if plural else "matches"
@@ -1986,6 +2242,36 @@ def _describe_condition(condition: Mapping[str, Any]) -> str:
     if condition.get("nocase"):
         text += " (case-insensitive)"
     return text
+
+
+# Every option a description words, or leaves out as no check of the
+# traffic; any other a rule has is named after the words, so that no check
+# goes unsaid (18 Dec 2026).
+_KNOWN_OPTIONS = frozenset({
+    *_RULE_BUFFER_LABELS, *_TRANSFORM_WORDS, *_NUMBER_CHECKS, *_ENGINE_EVENT_SOURCES,
+    *_WORDED_BY_NAME, *_NOT_CHECKS, *_POSITIONS,
+    "content", "pcre", "startswith", "endswith", "byte_test", "byte_jump", "isdataat",
+    "bsize", "bufferlen", "sameip", "itype", "icode", "ip_proto", "flags", "tcp.flags",
+    "fragbits", "ipopts", "stream_size", "ssl_state", "service", "flow", "soid",
+})
+
+
+def _unworded_options(rule_text: Any) -> list[str]:
+    """The options in a rule's text its description has no words for, each
+    once, as the rule writes them ("asn1:double_overflow")."""
+    text = str(rule_text or "")
+    start, end = text.find("("), text.rfind(")")
+    if start < 0 or end <= start:
+        return []
+    found: list[str] = []
+    for match in _RULE_OPTION_RE.finditer(text[start + 1:end]):
+        if match.group(1).lower() in _KNOWN_OPTIONS:
+            continue
+        value = (match.group(2) or "").strip()
+        written = f"{match.group(1)}:{value}" if value else match.group(1)
+        if written not in found:
+            found.append(written)
+    return found
 
 
 def _describe_rule_logic(
@@ -2056,6 +2342,13 @@ def _describe_rule_logic(
         sentence += (
             f" This is a compiled Snort rule (soid {soid}): its real checks are in compiled code "
             "that Snort loads, not in this rule text, so the text shows only part of what it looks for."
+        )
+
+    unworded = _unworded_options(rule.get("rule_text"))
+    if unworded:
+        sentence += (
+            f" It also tests {_named_list_words([f'`{option}`' for option in unworded])}, "
+            "which these words leave out."
         )
 
     return sentence

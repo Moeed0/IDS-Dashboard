@@ -452,8 +452,8 @@ def test_rule_logic_words_suricata_sticky_buffers_and_starts_and_ends() -> None:
     assert _describe_rule_logic({"protocol": "http", "rule_text": rule_text}).endswith(
         "It alerts only when the URI is 13 bytes long; the HTTP method contains `GET`; the HTTP URI ends "
         "with `/generate_204`; the HTTP Host header contains `connectivitycheck.gstatic.com`; the HTTP "
-        "Accept-Encoding header is exactly `gzip`; and the HTTP header names do not contain the bytes 0x0d "
-        "0x0a followed by `cache`."
+        "Accept-Encoding header is exactly `gzip`; and the HTTP header names (lowercased) do not contain the "
+        "bytes 0x0d 0x0a followed by `cache`."
     )
     rule_text = (
         'alert tls any any -> any any (msg:"x"; content:"|16|"; startswith; tls.random; '
@@ -462,4 +462,81 @@ def test_rule_logic_words_suricata_sticky_buffers_and_starts_and_ends() -> None:
     assert _describe_rule_logic({"protocol": "tls", "rule_text": rule_text}).endswith(
         "It alerts only when the inspected data starts with the byte 0x16; the TLS random value ends with "
         "the bytes 0x44 0x4f 0x57 0x4e 0x47 0x52 0x44 0x01; and the HTTP URI does not end with `.php`."
+    )
+
+
+def test_rule_logic_words_the_version_a_tls_rule_tests() -> None:
+    # 2031491: until 18 Dec 2026 its one check was left out of its words.
+    rule_text = (
+        'alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"ET INFO TLSv1.0 Used in Session"; '
+        "flow:established,to_server; tls.version:1.0; sid:2031491; rev:2;)"
+    )
+    assert _describe_rule_logic({"protocol": "tls", "rule_text": rule_text}).endswith(
+        "in an established session. It alerts only when the connection's version is TLS 1.0."
+    )
+    rule_text = 'alert tls any any -> any any (msg:"x"; ssl_version:sslv3,tls1.0,!tls1.2; sid:1;)'
+    assert _describe_rule_logic({"protocol": "tls", "rule_text": rule_text}).endswith(
+        "It alerts only when the connection's version is SSL 3.0 or TLS 1.0, and not TLS 1.2."
+    )
+
+
+def test_rule_logic_words_buffer_sizes_transforms_and_flowbits() -> None:
+    rule_text = (
+        'alert dns $HOME_NET any -> any any (msg:"x"; flowbits:isset,ET.dyndns; dns.query; dotprefix; '
+        'content:".duckdns.org"; endswith; bsize:>12; flowbits:set,ET.seen; sid:1;)'
+    )
+    assert _describe_rule_logic({"protocol": "dns", "rule_text": rule_text}).endswith(
+        "It alerts only when an earlier rule marked this connection `ET.dyndns`; the DNS query (with a dot "
+        "put before it) ends with `.duckdns.org`; and the DNS query (with a dot put before it) is more than "
+        "12 bytes long."
+    )
+    rule_text = 'alert http any any -> any any (msg:"x"; flowbits:isnotset,a|b; http.user_agent; bsize:13; sid:1;)'
+    assert _describe_rule_logic({"protocol": "http", "rule_text": rule_text}).endswith(
+        "It alerts only when no earlier rule has marked this connection `a` or `b`; and the HTTP User-Agent "
+        "is 13 bytes long."
+    )
+
+
+def test_rule_logic_words_snort_buffers_given_an_option() -> None:
+    # Until 18 Dec 2026 a buffer with an option was missed: these contents
+    # read as in "the inspected data".
+    rule_text = (
+        'alert http (msg:"x"; flow:to_server,established; http_uri:path; content:"/admin.php",fast_pattern; '
+        'http_header:field user-agent; content:"curl"; bufferlen:<20; http_param:"id"; content:"1"; '
+        "service:http; sid:3;)"
+    )
+    assert _describe_rule_logic({"protocol": "", "rule_text": rule_text}).endswith(
+        "It alerts only when the HTTP URI path contains `/admin.php`; the HTTP user-agent header contains "
+        "`curl`; the HTTP user-agent header is less than 20 bytes long; and the HTTP parameter `id` "
+        "contains `1`."
+    )
+
+
+def test_rule_logic_words_rates_dce_rpc_and_protocols() -> None:
+    rule_text = (
+        "alert tcp any any -> any 445 (msg:\"x\"; flow:established,to_server; "
+        "dce_iface:uuid 4B324FC8-1670-01d3-1278-5a47bf6ee188; dce_opnum:\"31\"; "
+        "detection_filter:track by_src,count 4,seconds 1; app-layer-protocol:!http; "
+        "xbits:isset,ET.x,track ip_dst; sid:4;)"
+    )
+    assert _describe_rule_logic({"protocol": "tcp", "rule_text": rule_text}).endswith(
+        "It alerts only when the destination port is 445; the DCE/RPC interface is "
+        "4b324fc8-1670-01d3-1278-5a47bf6ee188; the DCE/RPC operation number is 31; the rule has matched "
+        "more than 4 times for the same source address within 1 second; the connection's protocol is not "
+        "http; and an earlier rule marked the destination address `ET.x`."
+    )
+
+
+def test_rule_logic_names_any_option_it_has_no_words_for() -> None:
+    rule_text = (
+        'alert tcp any any -> any any (msg:"x"; content:"a"; future_check:7; flowbits:set,x; '
+        r"reference:url,support.microsoft.com/default.aspx?scid=kb\;en-us\;KB837253; sid:1;)"
+    )
+    text = _describe_rule_logic({"protocol": "tcp", "rule_text": rule_text})
+    # A check with no words is named, so the description never reads as if
+    # the rule tested less than it does; what is no check (setting a
+    # flowbit, an escaped ";" in a reference) is not.
+    assert text.endswith(
+        "It alerts only when the inspected data contains `a`. It also tests `future_check:7`, which these "
+        "words leave out."
     )
